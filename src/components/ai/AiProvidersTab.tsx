@@ -71,6 +71,48 @@ const PROVIDER_TEMPLATES: {
   },
   {
     kind: 'openai-compatible',
+    label: 'Kimi (Moonshot)',
+    defaultName: 'Kimi (Moonshot)',
+    defaultBaseUrl: 'https://api.moonshot.cn/v1',
+    defaultModel: 'moonshot-v1-8k',
+  },
+  {
+    kind: 'openai-compatible',
+    label: '通义千问 (Qwen)',
+    defaultName: '通义千问 (Qwen)',
+    defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    defaultModel: 'qwen-plus',
+  },
+  {
+    kind: 'openai-compatible',
+    label: '智谱 GLM',
+    defaultName: '智谱 GLM',
+    defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    defaultModel: 'glm-4-flash',
+  },
+  {
+    kind: 'openai-compatible',
+    label: '硅基流动 (SiliconFlow)',
+    defaultName: '硅基流动 (SiliconFlow)',
+    defaultBaseUrl: 'https://api.siliconflow.cn/v1',
+    defaultModel: 'Qwen/Qwen2.5-72B-Instruct',
+  },
+  {
+    kind: 'openai-compatible',
+    label: 'Groq',
+    defaultName: 'Groq',
+    defaultBaseUrl: 'https://api.groq.com/openai/v1',
+    defaultModel: 'llama-3.3-70b-versatile',
+  },
+  {
+    kind: 'openai-compatible',
+    label: 'OpenRouter',
+    defaultName: 'OpenRouter',
+    defaultBaseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'anthropic/claude-3.5-sonnet',
+  },
+  {
+    kind: 'openai-compatible',
     label: 'OpenAI 兼容服务',
     defaultName: 'OpenAI 兼容服务',
     defaultBaseUrl: 'https://api.moonshot.cn/v1',
@@ -235,9 +277,7 @@ export const AiProvidersTab: React.FC = () => {
   const currentEditingStem = stemServices.find((s) => s.id === editingStemId) || null;
   const currentCapabilities = inferClientModelCapabilities(kind, model);
 
-  const handleCreateTemplate = (tplKind: AiProviderKind) => {
-    const tpl =
-      PROVIDER_TEMPLATES.find((t) => t.kind === tplKind) || PROVIDER_TEMPLATES[0];
+  const handleCreateTemplate = (tpl: (typeof PROVIDER_TEMPLATES)[number]) => {
     setEditingId('');
     setName(tpl.defaultName);
     setKind(tpl.kind);
@@ -566,7 +606,7 @@ export const AiProvidersTab: React.FC = () => {
           </div>
         </div>
 
-        {/* One-Click Built-in Model Switcher: Gemini 4 Hydrogen / Gemini 3.1 Flash Lite */}
+        {/* One-Click Built-in Model Switcher */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-white/10">
           <span className="text-xs text-white/70">内置模型快捷切换（全站生效）：</span>
           <div className="flex flex-wrap items-center gap-2">
@@ -575,6 +615,16 @@ export const AiProvidersTab: React.FC = () => {
                 id: 'gemini-4-hydrogen',
                 label: 'Gemini 4 Hydrogen',
                 hint: '均衡全能 / 强推理',
+              },
+              {
+                id: 'gemini-helium',
+                label: 'Gemini Helium',
+                hint: '智能均衡 / 极速推理',
+              },
+              {
+                id: 'gemini-3.5-flash-lite',
+                label: 'Gemini 3.5 Flash Lite',
+                hint: '新一代极速轻量',
               },
               {
                 id: 'gemini-3.1-flash-lite',
@@ -658,15 +708,15 @@ export const AiProvidersTab: React.FC = () => {
               个人 / 第三方 AI API 密钥管理
             </h2>
             <p className="text-xs text-white/55 mt-0.5">
-              支持 DeepSeek、OpenAI、您的个人 Google Gemini Key、OpenAI 兼容接口及自定义 API 服务
+              支持 DeepSeek、OpenAI、Google Gemini、Kimi、通义千问、智谱 GLM、硅基流动、Groq、OpenRouter 及自定义兼容接口
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {PROVIDER_TEMPLATES.map((tpl) => (
               <button
-                key={tpl.kind}
+                key={tpl.label}
                 type="button"
-                onClick={() => handleCreateTemplate(tpl.kind)}
+                onClick={() => handleCreateTemplate(tpl)}
                 className="px-3 py-1.5 rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-xs text-white/85 flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />

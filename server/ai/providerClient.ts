@@ -13,12 +13,23 @@ import {
 
 export const BUILTIN_GEMINI_MODEL_IDS = [
   'gemini-4-hydrogen',
+  'gemini-helium',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
   '__builtin_auto_ensemble__',
   'gemini-4-hydrogen::low',
   'gemini-4-hydrogen::medium',
   'gemini-4-hydrogen::high',
   'gemini-4-hydrogen::xhigh',
+  'gemini-helium::minimal',
+  'gemini-helium::low',
+  'gemini-helium::medium',
+  'gemini-helium::high',
+  'gemini-helium::xhigh',
+  'gemini-3.5-flash-lite::minimal',
+  'gemini-3.5-flash-lite::low',
+  'gemini-3.5-flash-lite::medium',
+  'gemini-3.5-flash-lite::high',
   'gemini-3.1-flash-lite::minimal',
   'gemini-3.1-flash-lite::low',
   'gemini-3.1-flash-lite::medium',
@@ -30,7 +41,7 @@ export function getBuiltinGeminiApiKey(): string {
 }
 
 export function getBuiltinGeminiMissingReason(): string {
-  return '当前运行环境尚未从 Google AI Studio 注入 GEMINI_API_KEY（常见于 GitHub 导入项目或尚未在 AI Studio 的 Settings > Secrets 面板关联密钥）。无需在应用内输入密钥，请在 AI Studio 的 Settings > Secrets 添加或选择 GEMINI_API_KEY 后刷新页面即可直接使用 Gemini 4 Hydrogen 与 Gemini 3.1 Flash Lite。';
+  return '当前运行环境尚未从 Google AI Studio 注入 GEMINI_API_KEY（常见于 GitHub 导入项目或尚未在 AI Studio 的 Settings > Secrets 面板关联密钥）。无需在应用内输入密钥，请在 AI Studio 的 Settings > Secrets 添加或选择 GEMINI_API_KEY 后刷新页面即可直接使用 Gemini 4 Hydrogen、Gemini Helium、Gemini 3.5 Flash Lite 与 Gemini 3.1 Flash Lite。';
 }
 
 export function buildVirtualBuiltinGeminiProvider(): StoredAiProvider {
@@ -67,15 +78,20 @@ export function parseGeminiModelSpec(rawModel: string): {
   const baseModel = (rawBase || 'gemini-4-hydrogen').trim();
   const lower = baseModel.toLowerCase();
 
-  // Only Gemini 3 and Gemini 4 series models support thinkingConfig.thinkingLevel
-  if (!lower.startsWith('gemini-4') && !lower.startsWith('gemini-3')) {
+  // Gemini 3, Gemini 4, and Gemini Helium series models support thinkingConfig.thinkingLevel
+  if (
+    !lower.startsWith('gemini-4') &&
+    !lower.startsWith('gemini-3') &&
+    !lower.startsWith('gemini-helium')
+  ) {
     return { baseModel };
   }
 
   const isFlashLite = lower.includes('flash-lite');
+  const isHelium = lower === 'gemini-helium';
   const supportsXHigh =
-    lower === 'gemini-4-hydrogen' || lower === 'gemini-4-neon';
-  const supportsMinimal = isFlashLite || lower.startsWith('gemini-3');
+    lower === 'gemini-4-hydrogen' || lower === 'gemini-4-neon' || isHelium;
+  const supportsMinimal = isFlashLite || lower.startsWith('gemini-3') || isHelium;
 
   if (rawTier) {
     const tier = rawTier.trim().toLowerCase();
@@ -219,6 +235,7 @@ export function inferModelCapabilities(
       audioInputAnalysis:
         m.includes('gemini-4') ||
         m.includes('gemini-3') ||
+        m.includes('gemini-helium') ||
         m.includes('gemini-2.5') ||
         m.includes('transcribe'),
       stemSeparation: false,
@@ -531,6 +548,8 @@ export async function fetchModelsFromProvider(
       const mergedIds = Array.from(
         new Set([
           'gemini-4-hydrogen',
+          'gemini-helium',
+          'gemini-3.5-flash-lite',
           'gemini-3.1-flash-lite',
           ...rawIds,
         ])

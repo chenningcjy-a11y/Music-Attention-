@@ -145,6 +145,72 @@ const BUILTIN_MODEL_META: Record<
     subtitle:
       '系统免费额度下并发最宽松的轻量化多模态模型：本地全曲声纹 + 关键帧视觉快速复核。',
   },
+  'gemini-3.5-flash-lite': {
+    title: 'Gemini 3.5 Flash Lite (新一代轻量视觉)',
+    badge: '系统内置 · 新一代极速轻量',
+    subtitle:
+      '新一代轻量高速多模态模型：更快响应速度与更稳健的画面/声纹综合分析。',
+  },
+  'gemini-3.5-flash-lite::minimal': {
+    title: 'Gemini 3.5 Flash Lite · 极速轻量 (MINIMAL)',
+    badge: '系统内置 · 新一代极速通道',
+    subtitle:
+      '低延迟快筛模式：本地声纹结合关键帧快速定位开场与尾声。',
+  },
+  'gemini-3.5-flash-lite::low': {
+    title: 'Gemini 3.5 Flash Lite · 标准轻量 (LOW)',
+    badge: '系统内置 · 轻量低延迟',
+    subtitle:
+      '启用轻度推理辅助识别字幕转场与人声进场点。',
+  },
+  'gemini-3.5-flash-lite::medium': {
+    title: 'Gemini 3.5 Flash Lite · 均衡视觉 (MEDIUM)',
+    badge: '系统内置 · 轻量中等思考',
+    subtitle:
+      '兼顾新一代响应速度与片头/中段剧情辨识准确度。',
+  },
+  'gemini-3.5-flash-lite::high': {
+    title: 'Gemini 3.5 Flash Lite · 深度细查 (HIGH)',
+    badge: '系统内置 · 轻量高阶推理',
+    subtitle:
+      '高深度轻量分析，精细辨认字幕进出点与长尾奏时间边界。',
+  },
+  'gemini-helium': {
+    title: 'Gemini Helium (系统均衡极速推理)',
+    badge: '系统内置 · 智能均衡新引擎',
+    subtitle:
+      '兼顾高速度与强推理的新一代多模态模型：全曲声纹与剧情帧精准核对。',
+  },
+  'gemini-helium::minimal': {
+    title: 'Gemini Helium · 极速快筛 (MINIMAL)',
+    badge: '系统内置 · Helium 极速档',
+    subtitle:
+      '超低延迟模式，适合快速预览 MV 结构与片头片尾候选点。',
+  },
+  'gemini-helium::low': {
+    title: 'Gemini Helium · 标准多模态 (LOW)',
+    badge: '系统内置 · Helium 标准档',
+    subtitle:
+      '快速多模态声纹 + 画面核对，延迟低且稳定性高。',
+  },
+  'gemini-helium::medium': {
+    title: 'Gemini Helium · 均衡推理 (MEDIUM)',
+    badge: '系统内置 · Helium 均衡档',
+    subtitle:
+      '均衡深度思考，精准区分中段真停顿剧情与间奏段落。',
+  },
+  'gemini-helium::high': {
+    title: 'Gemini Helium · 高精深思 (HIGH)',
+    badge: '系统内置 · Helium 强逻辑档',
+    subtitle:
+      '高深度逻辑推敲，多帧画面字幕与声纹相关性交叉校验。',
+  },
+  'gemini-helium::xhigh': {
+    title: 'Gemini Helium · 极限深思 (XHIGH)',
+    badge: '系统内置 · Helium 最高深度',
+    subtitle:
+      '最高思考深度，适合结构复杂的超长剧情版 MV 精细拆分。',
+  },
   'gemini-4-hydrogen': {
     title: 'Gemini 4 Hydrogen (系统全能多模态)',
     badge: '系统内置 · 强画面字幕识别',
@@ -176,6 +242,15 @@ export const MvTheaterAiAssistantCard: React.FC<MvTheaterAiAssistantCardProps> =
     'gemini-3.1-flash-lite::minimal',
     'gemini-3.1-flash-lite::medium',
     'gemini-3.1-flash-lite::high',
+    'gemini-3.5-flash-lite::minimal',
+    'gemini-3.5-flash-lite::low',
+    'gemini-3.5-flash-lite::medium',
+    'gemini-3.5-flash-lite::high',
+    'gemini-helium::minimal',
+    'gemini-helium::low',
+    'gemini-helium::medium',
+    'gemini-helium::high',
+    'gemini-helium::xhigh',
     'gemini-4-hydrogen::low',
     'gemini-4-hydrogen::medium',
     'gemini-4-hydrogen::high',

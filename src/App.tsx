@@ -140,6 +140,7 @@ const LuminaShell: React.FC = () => {
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const lastFsClickRef = useRef<number>(0);
   const fsSingleTimerRef = useRef<number | null>(null);
+  const isPureImmersive = activePage === 'karaoke';
   const isLockedStage = activePage === 'player' || activePage === 'lyrics';
 
   useEffect(() => {
@@ -269,7 +270,7 @@ const LuminaShell: React.FC = () => {
   );
   const showMvVisually =
     hasActiveMvStage &&
-    activePage !== 'karaoke' &&
+    !isPureImmersive &&
     ((isFullscreen && activePage === 'player') ||
       Boolean(personalization.mvShowOnMainPage));
   const needsHiddenMvAudio = Boolean(
@@ -283,7 +284,7 @@ const LuminaShell: React.FC = () => {
     <div
       className={`relative flex flex-col md:flex-row h-full w-full overflow-hidden ${fontClass}`}
     >
-      {/* Real-time Audio-Reactive Liquid Fluid Background (auto-pauses when covered by fullscreen MV) */}
+      {/* Real-time Audio-Reactive Liquid Fluid Background */}
       <DynamicBackground
         palette={activePalette}
         isPlaying={isPlaying}
@@ -319,7 +320,7 @@ const LuminaShell: React.FC = () => {
       )}
 
       {/* Desktop & Landscape Tablet Left Glass Navigation Rail */}
-      {!isFullscreen && activePage !== 'karaoke' && (
+      {!isFullscreen && !isPureImmersive && (
         <aside
           className={`hidden md:flex flex-col justify-between w-20 lg:w-60 shrink-0 h-full overflow-hidden border-r p-3 lg:p-4 pb-[76px] lg:pb-[76px] z-20 transition-colors duration-300 ${
             personalization.mvShowOnMainPage &&
@@ -487,7 +488,7 @@ const LuminaShell: React.FC = () => {
       )}
 
       {/* Unified Floating Bottom-Left Fullscreen Control (iOS 27 Liquid Glass) */}
-      {!isFullscreen && activePage !== 'karaoke' && (
+      {!isFullscreen && !isPureImmersive && (
         <div className="fixed bottom-16 md:bottom-4 left-3 z-30 flex items-center">
           <LiquidGlassButton
             onClick={handleUnifiedFullscreenClick}
@@ -510,7 +511,7 @@ const LuminaShell: React.FC = () => {
       )}
 
       {/* Mobile Portrait Fixed Bottom Navigation Bar (compact <= 10% viewport height) */}
-      {!isFullscreen && activePage !== 'karaoke' && (
+      {!isFullscreen && !isPureImmersive && (
         <nav
           aria-label="底部导航"
           className={`md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 border-t flex items-center overflow-x-auto lumina-scroll px-1 transition-colors duration-300 ${

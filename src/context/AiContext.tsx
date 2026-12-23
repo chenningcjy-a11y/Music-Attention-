@@ -148,6 +148,8 @@ export const AiProvider: React.FC<{ children: React.ReactNode }> = ({
           ? data.builtinGeminiModels
           : [
               'gemini-4-hydrogen',
+              'gemini-helium',
+              'gemini-3.5-flash-lite',
               'gemini-3.1-flash-lite',
               '__builtin_auto_ensemble__',
             ];

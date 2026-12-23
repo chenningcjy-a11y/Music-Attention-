@@ -1560,7 +1560,11 @@ Return strictly valid JSON matching:
         };
 
         const callSingleBuiltinGemini = async (
-          baseModel: 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen',
+          baseModel:
+            | 'gemini-3.1-flash-lite'
+            | 'gemini-3.5-flash-lite'
+            | 'gemini-helium'
+            | 'gemini-4-hydrogen',
           thinkingLevel: ThinkingLevel
         ): Promise<string> => {
           const response = await ai.models.generateContent({
@@ -1653,16 +1657,31 @@ Return strictly valid JSON matching:
           }
         } else {
           const [rawBase, rawTier] = requestedSpec.split('::');
-          const baseModel: 'gemini-3.1-flash-lite' | 'gemini-4-hydrogen' =
+          const baseModel:
+            | 'gemini-3.1-flash-lite'
+            | 'gemini-3.5-flash-lite'
+            | 'gemini-helium'
+            | 'gemini-4-hydrogen' =
             rawBase === 'gemini-3.1-flash-lite'
               ? 'gemini-3.1-flash-lite'
+              : rawBase === 'gemini-3.5-flash-lite'
+              ? 'gemini-3.5-flash-lite'
+              : rawBase === 'gemini-helium'
+              ? 'gemini-helium'
               : 'gemini-4-hydrogen';
 
+          const supportsMinimal =
+            baseModel === 'gemini-3.1-flash-lite' ||
+            baseModel === 'gemini-3.5-flash-lite' ||
+            baseModel === 'gemini-helium';
+          const supportsXHigh =
+            baseModel === 'gemini-4-hydrogen' || baseModel === 'gemini-helium';
+
           let thinkingLevel: ThinkingLevel =
-            baseModel === 'gemini-3.1-flash-lite'
+            baseModel === 'gemini-3.1-flash-lite' || baseModel === 'gemini-3.5-flash-lite'
               ? ThinkingLevel.MINIMAL
               : ThinkingLevel.LOW;
-          if (rawTier === 'minimal' && baseModel === 'gemini-3.1-flash-lite') {
+          if (rawTier === 'minimal' && supportsMinimal) {
             thinkingLevel = ThinkingLevel.MINIMAL;
           } else if (rawTier === 'low') {
             thinkingLevel = ThinkingLevel.LOW;
@@ -1670,7 +1689,7 @@ Return strictly valid JSON matching:
             thinkingLevel = ThinkingLevel.MEDIUM;
           } else if (rawTier === 'high') {
             thinkingLevel = ThinkingLevel.HIGH;
-          } else if (rawTier === 'xhigh' && baseModel === 'gemini-4-hydrogen') {
+          } else if (rawTier === 'xhigh' && supportsXHigh) {
             thinkingLevel = ThinkingLevel.XHIGH;
           }
 

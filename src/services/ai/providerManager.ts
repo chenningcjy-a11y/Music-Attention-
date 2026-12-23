@@ -27,6 +27,7 @@ export function inferClientModelCapabilities(
         isEnsemble ||
         m.includes('gemini-4') ||
         m.includes('gemini-3') ||
+        m.includes('gemini-helium') ||
         m.includes('gemini-2.5') ||
         m.includes('transcribe'),
       stemSeparation: false,

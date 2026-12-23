@@ -80,6 +80,7 @@ export class LuminaAudioEngine {
   private vocalGainNode: GainNode | null = null;
   private instrumentalGainNode: GainNode | null = null;
   private vocalAnalyser: AnalyserNode | null = null;
+  private vocalRefAnalyser: AnalyserNode | null = null;
   private instrumentalAnalyser: AnalyserNode | null = null;
   private masterVolumeGain: GainNode | null = null;
 
@@ -162,6 +163,8 @@ export class LuminaAudioEngine {
   private freqBuffer: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(1024));
   private timeBuffer: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(2048));
   private stemTimeBuffer: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(512));
+  private vocalRefFreqBuffer: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(1024));
+  private vocalRefTimeBuffer: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(2048));
   private currentSettings: AudioDspSettings = DEFAULT_AUDIO_SETTINGS;
   private currentLabSettings: MusicLabSettings = DEFAULT_MUSIC_LAB_SETTINGS;
   private currentVolume = 0.85;
@@ -251,6 +254,16 @@ export class LuminaAudioEngine {
     this.vocalAnalyser = ctx.createAnalyser();
     this.vocalAnalyser.fftSize = 512;
     this.vocalAnalyser.smoothingTimeConstant = 0.72;
+
+    // Silent pre-fader vocal analyser tapped directly from vocalBufferSource
+    // so K-song pitch recognition stays accurate even when vocalGainNode is muted (pure KTV backing).
+    this.vocalRefAnalyser = ctx.createAnalyser();
+    this.vocalRefAnalyser.fftSize = 2048;
+    this.vocalRefAnalyser.smoothingTimeConstant = 0.72;
+    this.vocalRefAnalyser.minDecibels = -95;
+    this.vocalRefAnalyser.maxDecibels = -12;
+    this.vocalRefFreqBuffer = new Uint8Array(new ArrayBuffer(this.vocalRefAnalyser.frequencyBinCount));
+    this.vocalRefTimeBuffer = new Uint8Array(new ArrayBuffer(this.vocalRefAnalyser.fftSize));
 
     this.instrumentalAnalyser = ctx.createAnalyser();
     this.instrumentalAnalyser.fftSize = 512;
@@ -748,6 +761,10 @@ export class LuminaAudioEngine {
       vSrc.detune.value = this.currentLabSettings.fineTuneCents || 0;
     }
     vSrc.connect(this.vocalGainNode);
+    if (this.vocalRefAnalyser) {
+      // Pre-fader tap: never connected to destination so speakers hear zero muted vocal leakage
+      vSrc.connect(this.vocalRefAnalyser);
+    }
 
     const iSrc = this.ctx.createBufferSource();
     iSrc.buffer = this.instrumentalBuffer;
@@ -1478,6 +1495,51 @@ export class LuminaAudioEngine {
     return {
       vocalLevel: measure(this.vocalAnalyser),
       instrumentalLevel: measure(this.instrumentalAnalyser),
+    };
+  }
+
+  /**
+   * Reads silent pre-fader spectrum & volume from the isolated vocal stem.
+   * Remains active and unattenuated even when speakers play pure accompaniment (vocalMuted = true).
+   */
+  public getIsolatedVocalReferenceFrame(): {
+    available: boolean;
+    frequencies: Uint8Array<ArrayBuffer>;
+    volume: number;
+    sampleRate: number;
+  } {
+    if (
+      !this.ctx ||
+      !this.vocalRefAnalyser ||
+      !this.currentSettings.stemModeActive ||
+      !this.hasLoadedStems ||
+      this.audioEl.paused
+    ) {
+      return {
+        available: false,
+        frequencies: this.vocalRefFreqBuffer,
+        volume: 0,
+        sampleRate: this.ctx?.sampleRate || 44100,
+      };
+    }
+
+    this.syncStemsIfNeeded();
+    this.vocalRefAnalyser.getByteFrequencyData(this.vocalRefFreqBuffer);
+    this.vocalRefAnalyser.getByteTimeDomainData(this.vocalRefTimeBuffer);
+
+    let sqSum = 0;
+    for (let i = 0; i < this.vocalRefTimeBuffer.length; i++) {
+      const centered = (this.vocalRefTimeBuffer[i] - 128) / 128;
+      sqSum += centered * centered;
+    }
+    const rms = Math.sqrt(sqSum / this.vocalRefTimeBuffer.length);
+    const volume = Math.min(1, rms * 2.8);
+
+    return {
+      available: true,
+      frequencies: this.vocalRefFreqBuffer,
+      volume,
+      sampleRate: this.ctx.sampleRate || 44100,
     };
   }
 

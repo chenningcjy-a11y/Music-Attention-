@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Award,
   Mic,
+  Music2,
   Pause,
   Play,
   RotateCcw,
@@ -38,6 +39,9 @@ export const KaraokePage: React.FC = () => {
     setVolume,
     personalization,
     setActivePage,
+    stemMetas,
+    audioSettings,
+    updateAudioSettings,
   } = useMusic();
   const { currentTime, duration, mvTargetTime } = usePlaybackTime();
 
@@ -53,6 +57,9 @@ export const KaraokePage: React.FC = () => {
   const [summary, setSummary] = useState<FinalScoreSummary | null>(null);
   const [bestRecordScore, setBestRecordScore] = useState(0);
   const [skillBonusPct, setSkillBonusPct] = useState(0);
+  const [referenceSource, setReferenceSource] = useState<
+    'imported-json' | 'isolated-vocal-stem' | 'live-harmonic-extraction' | 'missing'
+  >('missing');
   const [skillPulse, setSkillPulse] = useState<{
     id: number;
     label: string;
@@ -89,6 +96,51 @@ export const KaraokePage: React.FC = () => {
     [parsedLyrics, currentTime, currentTrack?.lyricsOffsetMs]
   );
   const activeLine = activeLyricIdx >= 0 ? parsedLyrics[activeLyricIdx] : null;
+  const hasStems = Boolean(currentTrack && stemMetas[currentTrack.id]);
+  const activeKtvMode: 'accompaniment' | 'guide' | 'original' =
+    hasStems && audioSettings.stemModeActive
+      ? audioSettings.vocalMuted || audioSettings.vocalGain <= 1
+        ? 'accompaniment'
+        : 'guide'
+      : 'original';
+
+  const applyKtvAudioMode = useCallback(
+    (nextMode: 'accompaniment' | 'guide' | 'original') => {
+      if (nextMode === 'original') {
+        updateAudioSettings({
+          stemModeActive: false,
+          vocalMuted: false,
+          vocalGain: 100,
+          instrumentalMuted: false,
+          instrumentalGain: 100,
+        });
+        return;
+      }
+      if (!hasStems) return;
+      if (nextMode === 'accompaniment') {
+        updateAudioSettings({
+          stemModeActive: true,
+          vocalMuted: true,
+          vocalGain: 100,
+          instrumentalMuted: false,
+          instrumentalGain: 100,
+        });
+      } else {
+        updateAudioSettings({
+          stemModeActive: true,
+          vocalMuted: false,
+          vocalGain:
+            audioSettings.vocalGain > 5 && audioSettings.vocalGain < 95 && !audioSettings.vocalMuted
+              ? audioSettings.vocalGain
+              : 38,
+          instrumentalMuted: false,
+          instrumentalGain: 100,
+        });
+      }
+    },
+    [audioSettings.vocalGain, audioSettings.vocalMuted, hasStems, updateAudioSettings]
+  );
+
   const nextLine =
     activeLyricIdx + 1 < parsedLyrics.length ? parsedLyrics[activeLyricIdx + 1] : null;
 
@@ -238,6 +290,7 @@ export const KaraokePage: React.FC = () => {
       onSnapshot: (snap) => {
         setCombo(snap.combo);
         setLiveLabel(snap.liveLabel);
+        setReferenceSource(snap.referenceSource);
         if (snap.micError) setMicError(snap.micError);
         if (snap.lastSentence) {
           setLastSentence((prev) =>
@@ -371,6 +424,44 @@ export const KaraokePage: React.FC = () => {
             </p>
           </div>
         </div>
+
+        {/* Clean KTV Audio Track Mode Switcher */}
+        <div className="flex items-center gap-2 shrink-0">
+          {hasStems ? (
+            <div className="flex items-center gap-1 p-1 rounded-full bg-black/45 backdrop-blur-md border border-white/14">
+              {(
+                [
+                  { id: 'accompaniment', label: '纯伴奏' },
+                  { id: 'guide', label: '导唱' },
+                  { id: 'original', label: '原曲' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => applyKtvAudioMode(opt.id)}
+                  className={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    activeKtvMode === opt.id
+                      ? 'bg-white text-black'
+                      : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setActivePage('stems')}
+              className="min-h-[36px] px-3 py-1.5 rounded-full bg-black/40 hover:bg-white/14 border border-white/12 text-xs text-white/75 hover:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              title="当前曲目尚未分离人声与伴奏"
+            >
+              <Music2 className="w-3.5 h-3.5" />
+              <span>去分离伴奏</span>
+            </button>
+          )}
+        </div>
       </header>
 
       {/* Ready Phase */}
@@ -384,7 +475,9 @@ export const KaraokePage: React.FC = () => {
               准备开唱《{currentTrack.title}》
             </h2>
             <p className="text-sm text-white/70 leading-relaxed">
-              点击下方按钮后将请求麦克风权限并开始播放。唱完每句自动结算上一句得分（0~1000 分），结尾汇总完整成绩报告。
+              {hasStems
+                ? '检测到本曲已分离人声与伴奏，可随时在右上角切换「纯伴奏 / 导唱 / 原曲」。即使静音原唱只放纯伴奏，识别系统也会静默读取纯净人声轨进行精准打分。'
+                : '点击下方按钮后将请求麦克风权限并开始播放。唱完每句自动结算上一句得分（0~1000 分），结尾汇总完整成绩报告。'}
             </p>
           </div>
 
@@ -747,18 +840,44 @@ export const KaraokePage: React.FC = () => {
           </div>
 
           <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-[140px]">
-              <Volume2 className="w-4 h-4 text-white/75 shrink-0" />
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={volume}
-                onChange={(e) => setVolume(parseFloat(e.target.value))}
-                aria-label="原曲音量"
-                className="lumina-range w-24 sm:w-28"
-              />
+            <div className="flex flex-wrap items-center gap-3 min-w-[140px]">
+              <div className="flex items-center gap-2">
+                <Volume2 className="w-4 h-4 text-white/75 shrink-0" />
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={volume}
+                  onChange={(e) => setVolume(parseFloat(e.target.value))}
+                  aria-label="主音量"
+                  className="lumina-range w-20 sm:w-24"
+                />
+              </div>
+
+              {hasStems && activeKtvMode === 'guide' && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-white/60 whitespace-nowrap">
+                    导唱 {Math.round(audioSettings.vocalGain)}%
+                  </span>
+                  <input
+                    type="range"
+                    min={5}
+                    max={100}
+                    step={1}
+                    value={audioSettings.vocalGain}
+                    onChange={(e) =>
+                      updateAudioSettings({
+                        stemModeActive: true,
+                        vocalMuted: false,
+                        vocalGain: parseInt(e.target.value, 10),
+                      })
+                    }
+                    aria-label="导唱人声音量"
+                    className="lumina-range w-20"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2.5">
@@ -793,8 +912,12 @@ export const KaraokePage: React.FC = () => {
               </button>
             </div>
 
-            <div className="hidden sm:block text-xs text-white/50">
-              未发声不计分
+            <div className="hidden sm:block text-xs text-white/55 whitespace-nowrap">
+              {referenceSource === 'isolated-vocal-stem'
+                ? '识别源：纯净人声轨'
+                : referenceSource === 'imported-json'
+                ? '识别源：标准音高谱'
+                : '识别源：原曲混音提取'}
             </div>
           </div>
         </footer>

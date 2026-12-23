@@ -31,7 +31,7 @@ export interface SingingLiveSnapshot {
   sentenceResults: SentenceScoreResult[];
   micError: string | null;
   processingMode: 'worklet' | 'analyser-fallback';
-  referenceSource: 'imported-json' | 'live-harmonic-extraction' | 'missing';
+  referenceSource: 'imported-json' | 'isolated-vocal-stem' | 'live-harmonic-extraction' | 'missing';
 }
 
 /**
@@ -67,6 +67,7 @@ export class SingingEngine {
   private lastUiPush = 0;
   private micError: string | null = null;
   private lastHitLabel: SingingHitLabel = '';
+  private activeReferenceSource: SingingLiveSnapshot['referenceSource'] = 'missing';
 
   public get micStatus(): MicCaptureStatus {
     return this.capture.isActive ? 'ready' : 'idle';
@@ -194,15 +195,31 @@ export class SingingEngine {
       }
     }
 
-    // 2. Reference pitch (prefers imported standard JSON notes, falls back to harmonic extraction)
+    // 2. Reference pitch:
+    //    Priority 1: imported standard JSON note timeline
+    //    Priority 2: silent pre-fader isolated vocal stem (accurate even in pure KTV backing mode!)
+    //    Priority 3: live harmonic extraction from mixed audio output (fallback without stems)
     const frame = audioEngine.getAnalysisFrame();
-    const rawRefMidi = this.noteTimeline.hasImportedReference
-      ? this.noteTimeline.getStandardMidiAtTime(playbackTime)
-      : extractReferenceVocalPitchMidi(
-          frame.frequencies,
-          audioEngine.sampleRate || 44100
-        );
+    const vocalRef = audioEngine.getIsolatedVocalReferenceFrame();
+    let rawRefMidi = 0;
+    if (this.noteTimeline.hasImportedReference) {
+      rawRefMidi = this.noteTimeline.getStandardMidiAtTime(playbackTime);
+      this.activeReferenceSource = 'imported-json';
+    } else if (vocalRef.available) {
+      rawRefMidi = extractReferenceVocalPitchMidi(
+        vocalRef.frequencies,
+        vocalRef.sampleRate
+      );
+      this.activeReferenceSource = 'isolated-vocal-stem';
+    } else {
+      rawRefMidi = extractReferenceVocalPitchMidi(
+        frame.frequencies,
+        audioEngine.sampleRate || 44100
+      );
+      this.activeReferenceSource = this.noteTimeline.source;
+    }
     const refMidi = this.noiseFilter.filterReferencePitch(rawRefMidi);
+    const refTrackVolume = vocalRef.available ? vocalRef.volume : frame.volume;
 
     // 3. Mic pitch read (AudioWorklet-first, graceful YIN fallback)
     let userMidi = 0;
@@ -264,8 +281,8 @@ export class SingingEngine {
         if (voiceActive && acc) {
           acc.refHitFrames += 1;
         }
-      } else if (voiceActive && acc && frame.volume < 0.04) {
-        // Only penalize vocalizing during genuinely silent backing-track gaps
+      } else if (voiceActive && acc && refTrackVolume < 0.04) {
+        // Only penalize vocalizing during genuinely silent reference vocal gaps
         acc.silentGapVoiceFrames += 1;
       }
 
@@ -381,7 +398,7 @@ export class SingingEngine {
         sentenceResults: this.sentenceResults,
         micError: this.micError,
         processingMode: this.capture.processingMode,
-        referenceSource: this.noteTimeline.source,
+        referenceSource: this.activeReferenceSource,
       };
     }
 

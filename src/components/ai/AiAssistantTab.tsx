@@ -428,9 +428,11 @@ export const AiAssistantTab: React.FC<AiAssistantTabProps> = ({
 
         {selectedProviderId === '__builtin_gemini__' && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-white/55">内置双模型直切：</span>
+            <span className="text-white/55">内置模型直切：</span>
             {[
               { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+              { id: 'gemini-helium', label: 'Gemini Helium' },
+              { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite' },
               { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
             ].map((item) => {
               const active =

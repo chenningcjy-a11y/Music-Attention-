@@ -890,6 +890,18 @@ export const AiMvLyricsSyncPage: React.FC = () => {
                     <option value="gemini-4-hydrogen::high" className="bg-[#1b0812]">
                       gemini-4-hydrogen::high（长 MV 复杂间奏首选）
                     </option>
+                    <option value="gemini-helium" className="bg-[#1b0812]">
+                      gemini-helium（智能均衡 · 极速听音推理）
+                    </option>
+                    <option value="gemini-helium::medium" className="bg-[#1b0812]">
+                      gemini-helium::medium（均衡节拍校验）
+                    </option>
+                    <option value="gemini-helium::high" className="bg-[#1b0812]">
+                      gemini-helium::high（高精度复杂编曲）
+                    </option>
+                    <option value="gemini-3.5-flash-lite" className="bg-[#1b0812]">
+                      gemini-3.5-flash-lite（新一代极速响应）
+                    </option>
                     <option value="gemini-3.1-flash-lite" className="bg-[#1b0812]">
                       gemini-3.1-flash-lite（极速响应）
                     </option>
