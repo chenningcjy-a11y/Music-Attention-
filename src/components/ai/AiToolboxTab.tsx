@@ -40,6 +40,7 @@ import {
 import { BuiltInMdxModelId, StemSeparationQuality } from '../../types/music';
 import { formatFileSize, formatTime } from '../../utils/constants';
 import { LyricsSearchModal } from '../lyrics/LyricsSearchModal';
+import { AudioAnalysisResultCard } from './AudioAnalysisResultCard';
 
 type ToolboxSection = 'separation' | 'lyrics' | 'analysis' | 'dsp';
 
@@ -132,6 +133,7 @@ export const AiToolboxTab: React.FC = () => {
   // Music analysis state
   const [analysisType, setAnalysisType] = useState<MusicAnalysisType>('comprehensive');
   const [analysisOutput, setAnalysisOutput] = useState<{
+    taskId?: string;
     providerName: string;
     modelUsed: string;
     result: AudioAnalysisResult;
@@ -207,6 +209,14 @@ export const AiToolboxTab: React.FC = () => {
       setLyricsResult(res);
       finishTask(task.id, 'completed', {
         resultSummary: res.summary || `已完成 ${lyricsAction} 处理`,
+        resultData: {
+          bilingualLyrics: res.bilingualLyrics || res.correctedLyrics || '',
+          summary: res.summary || '',
+          action: lyricsAction,
+          result: res.result,
+          provider: res.providerName,
+          model: res.modelUsed,
+        },
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '歌词处理失败';
@@ -259,9 +269,20 @@ export const AiToolboxTab: React.FC = () => {
         includeAudioSignal: requiresAudio,
         signal,
       });
-      setAnalysisOutput(res);
+      setAnalysisOutput({
+        ...res,
+        taskId: task.id,
+      });
       finishTask(task.id, 'completed', {
-        resultSummary: `${res.result.genre} · ${res.result.mood}`,
+        resultSummary: `风格：${res.result.genre} · 情绪：${res.result.mood}${
+          res.result.rhythmAndTempo ? ` · 节奏：${res.result.rhythmAndTempo}` : ''
+        }`,
+        resultData: {
+          ...res.result,
+          providerName: res.providerName,
+          modelUsed: res.modelUsed,
+          analysisType,
+        },
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '音乐分析失败';
@@ -309,6 +330,13 @@ export const AiToolboxTab: React.FC = () => {
       setDspPlan(plan);
       finishTask(task.id, 'completed', {
         resultSummary: plan.explanation,
+        resultData: {
+          explanation: plan.explanation,
+          patch: plan.patch,
+          warnings: plan.warnings,
+          providerName: plan.providerName,
+          modelUsed: plan.modelUsed,
+        },
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '生成调音方案失败';
@@ -1141,46 +1169,32 @@ export const AiToolboxTab: React.FC = () => {
           )}
 
           {analysisOutput && (
-            <div className="rounded-2xl bg-black/30 border border-white/12 p-4 space-y-3 text-xs">
-              <div className="text-white/55">
-                {analysisOutput.providerName} · {analysisOutput.modelUsed} ·{' '}
-                {analysisOutput.result.analyzedFromAudio
-                  ? '已基于真实音频波形片段完成分析'
-                  : '基于曲目元信息与歌词文本推理（未使用音频信号）'}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                <div>
-                  <span className="text-white/45 block">音乐风格</span>
-                  <span className="text-sm font-medium text-white mt-0.5 block">
-                    {analysisOutput.result.genre}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-white/45 block">核心情绪</span>
-                  <span className="text-sm font-medium text-white mt-0.5 block">
-                    {analysisOutput.result.mood}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-white/45 block">节奏特征</span>
-                  <span className="text-sm font-medium text-white mt-0.5 block">
-                    {analysisOutput.result.rhythmAndTempo}
-                  </span>
-                </div>
-              </div>
-              {analysisOutput.result.instruments?.length > 0 && (
-                <div>
-                  <span className="text-white/45 block">识别要素 / 乐器编配</span>
-                  <p className="text-white/85 mt-1">
-                    {analysisOutput.result.instruments.join(' · ')}
-                  </p>
-                </div>
-              )}
-              <div>
-                <span className="text-white/45 block">综合乐评与档案整理</span>
-                <p className="text-white/90 leading-relaxed mt-1">
-                  {analysisOutput.result.curatedSummary}
-                </p>
+            <div className="space-y-3">
+              <AudioAnalysisResultCard
+                data={{
+                  ...analysisOutput.result,
+                  providerName: analysisOutput.providerName,
+                  modelUsed: analysisOutput.modelUsed,
+                  analysisType,
+                }}
+                trackTitle={targetTrack?.title}
+                accentPrimary={activePalette.primary}
+                accentSecondary={activePalette.secondary}
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (analysisOutput.taskId) {
+                      setSelectedTaskId(analysisOutput.taskId);
+                    }
+                    setActivePage('tasks');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-xs text-white/85 flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>前往 AI 任务中心查看已保存的高亮报告</span>
+                </button>
               </div>
             </div>
           )}

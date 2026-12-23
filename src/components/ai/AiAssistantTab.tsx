@@ -232,6 +232,13 @@ export const AiAssistantTab: React.FC<AiAssistantTabProps> = ({
         );
         finishTask(task.id, 'awaiting_confirmation', {
           resultSummary: dspPlan.explanation,
+          resultData: {
+            explanation: dspPlan.explanation,
+            patch: dspPlan.patch,
+            warnings: dspPlan.warnings,
+            providerName: dspPlan.providerName,
+            modelUsed: dspPlan.modelUsed,
+          },
         });
         return;
       }
@@ -278,6 +285,14 @@ export const AiAssistantTab: React.FC<AiAssistantTabProps> = ({
         );
         finishTask(task.id, 'completed', {
           resultSummary: lRes.summary || '已完成歌词处理',
+          resultData: {
+            bilingualLyrics: updatedText || '',
+            summary: lRes.summary || '',
+            action,
+            result: lRes.result,
+            provider: lRes.providerName,
+            model: lRes.modelUsed,
+          },
         });
         return;
       }
@@ -322,7 +337,15 @@ export const AiAssistantTab: React.FC<AiAssistantTabProps> = ({
           )
         );
         finishTask(task.id, 'completed', {
-          resultSummary: `${aRes.result.genre} · ${aRes.result.mood}`,
+          resultSummary: `风格：${aRes.result.genre} · 情绪：${aRes.result.mood}${
+            aRes.result.rhythmAndTempo ? ` · 节奏：${aRes.result.rhythmAndTempo}` : ''
+          }`,
+          resultData: {
+            ...aRes.result,
+            providerName: aRes.providerName,
+            modelUsed: aRes.modelUsed,
+            analysisType: aType,
+          },
         });
         return;
       }

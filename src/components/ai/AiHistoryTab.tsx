@@ -146,8 +146,17 @@ export const AiHistoryTab: React.FC<AiHistoryTabProps> = ({ onReplayTask }) => {
                     <td className={`py-3 pr-4 whitespace-nowrap font-medium ${st.colorClass}`}>
                       {st.label}
                     </td>
-                    <td className="py-3 pr-4 text-white/70 max-w-md">
-                      <p className="line-clamp-2 leading-relaxed">
+                    <td className="py-3 pr-4 max-w-md">
+                      <p
+                        className={`line-clamp-2 leading-relaxed ${
+                          task.errorMessage
+                            ? 'text-rose-200/90'
+                            : task.category === 'audio_analysis' &&
+                              task.status === 'completed'
+                            ? 'text-emerald-200/95 font-medium'
+                            : 'text-white/75'
+                        }`}
+                      >
                         {task.errorMessage || task.resultSummary || task.stageLabel || '—'}
                       </p>
                     </td>
@@ -158,10 +167,20 @@ export const AiHistoryTab: React.FC<AiHistoryTabProps> = ({ onReplayTask }) => {
                           setSelectedTaskId(task.id);
                           setActivePage('tasks');
                         }}
-                        className="px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 text-[11px] text-white/85 inline-flex items-center gap-1 cursor-pointer"
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                          task.category === 'audio_analysis' &&
+                          task.status === 'completed'
+                            ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-100 font-medium'
+                            : 'bg-white/8 hover:bg-white/14 text-white/85'
+                        }`}
                       >
                         <ExternalLink className="w-3 h-3" />
-                        <span>详情</span>
+                        <span>
+                          {task.category === 'audio_analysis' &&
+                          task.status === 'completed'
+                            ? '查看报告'
+                            : '详情'}
+                        </span>
                       </button>
                       {task.replayPayload?.prompt && (
                         <button

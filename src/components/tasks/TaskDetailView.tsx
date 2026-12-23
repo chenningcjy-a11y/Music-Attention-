@@ -3,8 +3,10 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Disc3,
   Download,
   FileAudio,
@@ -18,6 +20,7 @@ import {
   Play,
   RotateCcw,
   ShieldCheck,
+  Sparkles,
   Square,
   Trash2,
   Volume2,
@@ -26,6 +29,10 @@ import { useConfirmDialog } from '../../context/ConfirmDialogContext';
 import { useMusic } from '../../context/MusicContext';
 import { useTaskCenter } from '../../context/TaskCenterContext';
 import { getTrackStems } from '../../services/storage';
+import {
+  AudioAnalysisResultCard,
+  extractAudioAnalysisFromTask,
+} from '../ai/AudioAnalysisResultCard';
 import { AiTaskCategory, AiTaskRecord, AiTaskStatus } from '../../types/ai';
 import { TrackStemsRecord } from '../../types/music';
 import {
@@ -113,6 +120,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
   const [previewPlaying, setPreviewPlaying] = useState<
     'vocal' | 'instrumental' | null
   >(null);
+  const [copiedResultText, setCopiedResultText] = useState(false);
 
   const sourceTrackStillInLibrary = Boolean(
     task.sourceTrackId && tracks.some((t) => t.id === task.sourceTrackId)
@@ -499,6 +507,135 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Highlighted AI Song Analysis Result Panel */}
+      {task.category === 'audio_analysis' &&
+        (task.status === 'completed' ||
+          Boolean(task.resultData) ||
+          Boolean(task.resultSummary)) &&
+        (() => {
+          const parsed = extractAudioAnalysisFromTask(task);
+          return (
+            <AudioAnalysisResultCard
+              data={parsed.data}
+              fallbackSummary={parsed.summaryText}
+              legacyGenre={parsed.legacyGenre}
+              legacyMood={parsed.legacyMood}
+              legacyRhythm={parsed.legacyRhythm}
+              providerLabel={task.providerName}
+              modelLabel={task.modelName}
+              trackTitle={baseTitle}
+              accentPrimary={activePalette.primary}
+              accentSecondary={activePalette.secondary}
+            />
+          );
+        })()}
+
+      {/* Highlighted General AI Result Panel (Lyrics / DSP / Assistant / Custom) */}
+      {task.category !== 'audio_analysis' &&
+        task.category !== 'stem_separation' &&
+        task.category !== 'mv_export' &&
+        (Boolean(task.resultSummary) || Boolean(task.resultData)) &&
+        (() => {
+          const rawObj =
+            task.resultData && typeof task.resultData === 'object'
+              ? (task.resultData as Record<string, unknown>)
+              : null;
+          const lyricsText =
+            rawObj && typeof rawObj.bilingualLyrics === 'string'
+              ? rawObj.bilingualLyrics.trim()
+              : '';
+          const explanationText =
+            rawObj && typeof rawObj.explanation === 'string'
+              ? rawObj.explanation.trim()
+              : '';
+          const displaySummary =
+            explanationText || task.resultSummary || '任务已完成并生成结果';
+          const copyContent = lyricsText
+            ? `${displaySummary}\n\n${lyricsText}`
+            : displaySummary;
+
+          return (
+            <section
+              className="rounded-3xl border p-5 sm:p-6 space-y-4"
+              style={{
+                borderColor: `${activePalette.primary}50`,
+                background: `linear-gradient(145deg, ${activePalette.primary}16 0%, rgba(12, 8, 18, 0.72) 100%)`,
+                boxShadow: `0 16px 36px -20px ${activePalette.primary}55`,
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className="w-9 h-9 rounded-xl flex items-center justify-center border border-white/15"
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}66, ${activePalette.secondary}55)`,
+                    }}
+                  >
+                    <Sparkles className="w-4 h-4 text-white" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-semibold text-white">
+                      任务执行结果
+                    </h3>
+                    <p className="text-xs text-white/55">
+                      {CATEGORY_LABELS[task.category]} · {task.providerName} ·{' '}
+                      {task.modelName}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(copyContent);
+                      setCopiedResultText(true);
+                      window.setTimeout(() => setCopiedResultText(false), 1800);
+                    } catch {
+                      // ignore clipboard restriction
+                    }
+                  }}
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/18 border border-white/15 text-xs font-medium text-white flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedResultText ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-300" />
+                      <span className="text-emerald-200">已复制</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>复制结果</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div
+                className="rounded-2xl bg-black/35 border border-white/12 p-4"
+                style={{
+                  borderLeftWidth: '3px',
+                  borderLeftColor: activePalette.primary,
+                }}
+              >
+                <p className="text-sm text-white/95 leading-relaxed whitespace-pre-wrap">
+                  {displaySummary}
+                </p>
+              </div>
+
+              {lyricsText && (
+                <div className="space-y-2">
+                  <span className="text-xs font-medium text-white/65 block">
+                    生成歌词内容
+                  </span>
+                  <pre className="whitespace-pre-wrap font-sans text-xs sm:text-sm text-white/90 leading-relaxed max-h-80 overflow-y-auto lumina-scroll bg-black/35 p-4 rounded-2xl border border-white/12">
+                    {lyricsText}
+                  </pre>
+                </div>
+              )}
+            </section>
+          );
+        })()}
 
       {/* MV Export Configuration, Checkpoint Status & Result Panel */}
       {task.category === 'mv_export' && (
