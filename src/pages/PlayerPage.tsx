@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Check,
   Download,
+  Eye,
+  EyeOff,
   FileMusic,
   Film,
   Heart,
@@ -9,12 +12,16 @@ import {
   Maximize2,
   Mic2,
   Minimize2,
+  Minus,
+  MoveDiagonal2,
   Pause,
   Pencil,
   Play,
+  Plus,
   RefreshCw,
   Repeat,
   Repeat1,
+  RotateCcw,
   Search,
   Shuffle,
   SkipBack,
@@ -153,6 +160,31 @@ export const PlayerPage: React.FC = () => {
     ? getLatestStemTaskForTrack(currentTrack.id)
     : undefined;
   const [showExitHint, setShowExitHint] = useState(false);
+  const [hideFullscreenUi, setHideFullscreenUi] = useState(false);
+  const [isCoverResizeMode, setIsCoverResizeMode] = useState(false);
+  const [isDraggingCoverResize, setIsDraggingCoverResize] = useState(false);
+  const [hiddenCoverScale, setHiddenCoverScale] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('lumina_fs_hidden_cover_scale'));
+      if (Number.isFinite(saved) && saved >= 0.45 && saved <= 1.35) {
+        return saved;
+      }
+    } catch {
+      // ignore storage failure
+    }
+    return 1;
+  });
+  const [fsPaneMetrics, setFsPaneMetrics] = useState<{
+    paneW: number;
+    paneH: number;
+    vw: number;
+    vh: number;
+  }>(() => ({
+    paneW: typeof window !== 'undefined' ? window.innerWidth / 2 : 640,
+    paneH: typeof window !== 'undefined' ? window.innerHeight : 800,
+    vw: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    vh: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
   const [showMvSkipOnTap, setShowMvSkipOnTap] = useState(false);
   const [scrubProgress, setScrubProgress] = useState<number | null>(null);
   const [scrubMvProgress, setScrubMvProgress] = useState<number | null>(null);
@@ -160,9 +192,48 @@ export const PlayerPage: React.FC = () => {
   const lastCommittedSeekRef = useRef<{ t: number; at: number }>({ t: -1, at: 0 });
   const idleTimerRef = useRef<number | null>(null);
   const mvSkipTimerRef = useRef<number | null>(null);
+  const exitSequenceTimerRef = useRef<number | null>(null);
   const fullscreenRootRef = useRef<HTMLDivElement | null>(null);
+  const fsLeftPaneRef = useRef<HTMLElement | null>(null);
   const lastHandledSeekJumpSeqRef = useRef<number>(seekJumpSeq);
   const [seekJumpBurst, setSeekJumpBurst] = useState<number>(0);
+  const [playRippleSeq, setPlayRippleSeq] = useState<number>(0);
+  const [skipAnim, setSkipAnim] = useState<{ dir: 'prev' | 'next'; seq: number } | null>(null);
+  const [mainHoverScrub, setMainHoverScrub] = useState<{ pct: number; time: number } | null>(null);
+  const [fsHoverScrub, setFsHoverScrub] = useState<{ pct: number; time: number } | null>(null);
+  const skipAnimTimerRef = useRef<number | null>(null);
+
+  const triggerPlayWithRipple = useCallback(() => {
+    if (!personalization.reducedMotion) {
+      setPlayRippleSeq((s) => s + 1);
+    }
+    togglePlayPause();
+  }, [personalization.reducedMotion, togglePlayPause]);
+
+  const triggerSkipWithAnim = useCallback(
+    (dir: 'prev' | 'next') => {
+      if (!personalization.reducedMotion) {
+        const seq = Date.now();
+        setSkipAnim({ dir, seq });
+        if (skipAnimTimerRef.current) window.clearTimeout(skipAnimTimerRef.current);
+        skipAnimTimerRef.current = window.setTimeout(() => {
+          setSkipAnim((cur) => (cur?.seq === seq ? null : cur));
+        }, 560);
+      }
+      if (dir === 'prev') {
+        playPrev();
+      } else {
+        playNext(true);
+      }
+    },
+    [personalization.reducedMotion, playPrev, playNext]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (skipAnimTimerRef.current) window.clearTimeout(skipAnimTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (
@@ -258,6 +329,94 @@ export const PlayerPage: React.FC = () => {
     primary: [...activePalette.rgbPrimary],
     secondary: [...activePalette.rgbSecondary],
   });
+
+  // Measure left fullscreen pane & viewport so album cover transitions use exact px values
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const measure = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const paneRect = fsLeftPaneRef.current?.getBoundingClientRect();
+      setFsPaneMetrics({
+        paneW: paneRect && paneRect.width > 0 ? paneRect.width : vw >= 768 ? vw / 2 : vw,
+        paneH: paneRect && paneRect.height > 0 ? paneRect.height : vh,
+        vw,
+        vh,
+      });
+    };
+    measure();
+    const ro =
+      typeof ResizeObserver !== 'undefined' && fsLeftPaneRef.current
+        ? new ResizeObserver(measure)
+        : null;
+    if (ro && fsLeftPaneRef.current) ro.observe(fsLeftPaneRef.current);
+    window.addEventListener('resize', measure, { passive: true });
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [isFullscreen]);
+
+  // Persist user's chosen hidden-UI cover scale
+  useEffect(() => {
+    try {
+      localStorage.setItem('lumina_fs_hidden_cover_scale', String(hiddenCoverScale));
+    } catch {
+      // ignore storage failure
+    }
+  }, [hiddenCoverScale]);
+
+  // Reset hidden UI & resize mode whenever leaving fullscreen
+  useEffect(() => {
+    if (!isFullscreen) {
+      setHideFullscreenUi(false);
+      setIsCoverResizeMode(false);
+      setIsDraggingCoverResize(false);
+      if (exitSequenceTimerRef.current) {
+        window.clearTimeout(exitSequenceTimerRef.current);
+        exitSequenceTimerRef.current = null;
+      }
+    }
+  }, [isFullscreen]);
+
+  // Clean up pending exit sequence timer on unmount
+  useEffect(() => {
+    return () => {
+      if (exitSequenceTimerRef.current) {
+        window.clearTimeout(exitSequenceTimerRef.current);
+        exitSequenceTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleToggleHideUi = useCallback(() => {
+    setHideFullscreenUi((prev) => {
+      const next = !prev;
+      if (!next) {
+        setIsCoverResizeMode(false);
+        setIsDraggingCoverResize(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleExitFullscreenFromBar = useCallback(() => {
+    if (hideFullscreenUi) {
+      // First restore UI (and close resize mode), then exit fullscreen
+      setIsCoverResizeMode(false);
+      setIsDraggingCoverResize(false);
+      setHideFullscreenUi(false);
+      if (exitSequenceTimerRef.current) {
+        window.clearTimeout(exitSequenceTimerRef.current);
+      }
+      exitSequenceTimerRef.current = window.setTimeout(() => {
+        exitSequenceTimerRef.current = null;
+        void exitFullscreen();
+      }, 380);
+      return;
+    }
+    void exitFullscreen();
+  }, [hideFullscreenUi, exitFullscreen]);
 
   // Hide tap-revealed skip button whenever leaving MV theater phase or fullscreen
   useEffect(() => {
@@ -418,21 +577,62 @@ export const PlayerPage: React.FC = () => {
           </div>
         )}
 
-        {/* Transient top-right Exit Fullscreen button (iOS 27 Liquid Glass) — visible in normal & intro (前瞻) phases */}
+        {/* Transient top-right Hide/Show UI, Cover Resize & Exit Fullscreen buttons (iOS 27 Liquid Glass) */}
         {(mvPhase === 'normal' || mvPhase === 'intro') && (
           <div
-            className={`fixed top-5 right-5 z-40 flex items-center transition-opacity duration-300 ${
-              showExitHint || (mvPhase === 'intro' && showMvSkipOnTap)
+            className={`fixed top-5 right-5 z-40 flex items-center gap-2.5 transition-opacity duration-300 ${
+              showExitHint || isCoverResizeMode || (mvPhase === 'intro' && showMvSkipOnTap)
                 ? 'opacity-100'
                 : 'opacity-0 pointer-events-none'
             }`}
           >
+            {mvPhase === 'normal' && hideFullscreenUi && (
+              <LiquidGlassButton
+                size="lg"
+                texture={personalization.liquidButtonTexture || 'crystal'}
+                tint={personalization.liquidButtonTint || 'cover'}
+                motion={personalization.liquidButtonMotion || 'jelly'}
+                onClick={() => {
+                  setIsCoverResizeMode((prev) => !prev);
+                  setIsDraggingCoverResize(false);
+                }}
+                aria-label={isCoverResizeMode ? '关闭封面大小调节' : '调节专辑封面大小'}
+                title={isCoverResizeMode ? '完成调节并锁定大小' : '开启专辑封面大小调节（位置固定居中）'}
+              >
+                {isCoverResizeMode ? (
+                  <Check className="w-4 h-4 shrink-0 text-emerald-300" />
+                ) : (
+                  <MoveDiagonal2 className="w-4 h-4 shrink-0" />
+                )}
+                <span>{isCoverResizeMode ? '完成调节' : '调节大小'}</span>
+              </LiquidGlassButton>
+            )}
+
+            {mvPhase === 'normal' && (
+              <LiquidGlassButton
+                size="lg"
+                texture={personalization.liquidButtonTexture || 'crystal'}
+                tint={personalization.liquidButtonTint || 'cover'}
+                motion={personalization.liquidButtonMotion || 'jelly'}
+                onClick={handleToggleHideUi}
+                aria-label={hideFullscreenUi ? '显示 UI' : '隐藏 UI'}
+                title={hideFullscreenUi ? '显示进度栏与播放控制' : '隐藏进度栏与播放控制'}
+              >
+                {hideFullscreenUi ? (
+                  <Eye className="w-4 h-4 shrink-0" />
+                ) : (
+                  <EyeOff className="w-4 h-4 shrink-0" />
+                )}
+                <span>{hideFullscreenUi ? '显示 UI' : '隐藏 UI'}</span>
+              </LiquidGlassButton>
+            )}
+
             <LiquidGlassButton
               size="lg"
               texture={personalization.liquidButtonTexture || 'crystal'}
               tint={personalization.liquidButtonTint || 'cover'}
               motion={personalization.liquidButtonMotion || 'jelly'}
-              onClick={exitFullscreen}
+              onClick={handleExitFullscreenFromBar}
               aria-label="退出全屏"
               title="退出全屏 (ESC)"
             >
@@ -452,129 +652,385 @@ export const PlayerPage: React.FC = () => {
             pointerEvents: mvUiOpacity < 0.15 ? 'none' : 'auto',
           }}
         >
-          {/* LEFT HALF: Upper Stationary Square Cover + Title & Artist, Lower Progress Bar & Transport Buttons */}
-          <section className="relative h-full min-h-0 flex flex-col items-center justify-between px-6 sm:px-10 lg:px-14 py-4 sm:py-7 lg:py-10">
-            {/* Upper area: Plain stationary album cover */}
-            <div className="flex-1 min-h-0 w-full flex flex-col items-center justify-center">
-              <FullscreenCoverFluidStage
-                coverUrl={currentTrack?.coverDataUrl}
-                title={currentTrack?.title || 'LUMINA MUSIC'}
-                trackId={currentTrack?.id}
-                seekJumpSeq={seekJumpSeq}
-                seekJumpDirection={seekJumpDirection}
-                reducedMotion={Boolean(personalization.reducedMotion)}
-              />
+          {/* LEFT HALF: Keep flex alignment permanently centered so cover shrinks/grows fluidly in both directions */}
+          {(() => {
+            const { paneW, paneH, vw, vh } = fsPaneMetrics;
+            const isDesktop = vw >= 768;
+            const hPad = vw >= 1024 ? 112 : vw >= 640 ? 80 : 48;
+            const availW = Math.max(180, paneW - hPad);
+            const normalCoverPx = Math.round(
+              Math.max(150, Math.min(340, vh * 0.35, vw * 0.30, availW))
+            );
+            const hiddenBasePx = Math.round(
+              Math.max(
+                210,
+                Math.min(
+                  availW,
+                  isDesktop ? Math.min(paneH * 0.72, vh * 0.68) : vh * 0.44
+                )
+              )
+            );
+            const minHiddenPx = Math.round(Math.max(140, hiddenBasePx * 0.45));
+            const maxHiddenPx = Math.round(
+              Math.max(
+                hiddenBasePx,
+                Math.min(availW, isDesktop ? Math.min(paneH * 0.84, vh * 0.80) : vh * 0.56)
+              )
+            );
+            const hiddenCoverPx = Math.round(
+              Math.max(minHiddenPx, Math.min(maxHiddenPx, hiddenBasePx * hiddenCoverScale))
+            );
+            const activeCoverPx = hideFullscreenUi ? hiddenCoverPx : normalCoverPx;
+            const handleResizeDelta = (deltaPx: number) => {
+              const nextPx = Math.max(
+                minHiddenPx,
+                Math.min(maxHiddenPx, hiddenCoverPx + deltaPx)
+              );
+              const nextScale = hiddenBasePx > 0 ? nextPx / hiddenBasePx : 1;
+              setHiddenCoverScale(Math.max(0.4, Math.min(1.45, nextScale)));
+            };
+            const scalePct = Math.round(
+              hiddenBasePx > 0 ? (hiddenCoverPx / hiddenBasePx) * 100 : 100
+            );
+            const reduced = Boolean(personalization.reducedMotion);
 
-              {/* Song Name & Artist right below Square Album Cover */}
-              <div className="w-full max-w-[390px] text-center pt-3 px-2 shrink-0 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
-                <h2
-                  data-lg-target="title"
-                  className="lumina-lg-title-main font-display text-lg sm:text-xl font-semibold text-white truncate"
-                >
-                  {currentTrack ? currentTrack.title : 'LUMINA MUSIC'}
-                </h2>
-                <p
-                  data-lg-target="title-sub"
-                  className="lumina-lg-title-sub text-xs sm:text-sm text-white/80 truncate mt-0.5"
-                >
-                  {currentTrack ? currentTrack.artist : '等待播放曲目'}
-                </p>
-              </div>
-            </div>
+            return (
+              <section
+                ref={fsLeftPaneRef}
+                className="relative h-full min-h-0 flex flex-col items-center justify-center px-6 sm:px-10 lg:px-14 py-5 sm:py-7 lg:py-8"
+              >
+                {/* Upper area: Cover + Title/Artist always centered smoothly */}
+                <div className="w-full flex flex-col items-center justify-center shrink-0">
+                  <FullscreenCoverFluidStage
+                    coverUrl={currentTrack?.coverDataUrl}
+                    title={currentTrack?.title || 'LUMINA MUSIC'}
+                    trackId={currentTrack?.id}
+                    seekJumpSeq={seekJumpSeq}
+                    seekJumpDirection={seekJumpDirection}
+                    reducedMotion={reduced}
+                    expanded={hideFullscreenUi}
+                    sizePx={activeCoverPx}
+                    resizable={hideFullscreenUi && isCoverResizeMode && mvPhase === 'normal'}
+                    isDraggingResize={isDraggingCoverResize}
+                    onResizeDelta={handleResizeDelta}
+                    onResizeStart={() => setIsDraggingCoverResize(true)}
+                    onResizeEnd={() => setIsDraggingCoverResize(false)}
+                  />
 
-            {/* Lower area of left half: Progress bar + [Prev | Play/Pause | Next] */}
-            <div className="w-full max-w-[390px] shrink-0 pt-3 pb-1 sm:pb-2 space-y-5">
-              <div className="w-full">
-                <div className="relative flex items-center h-7">
-                  <div className="absolute left-0 right-0 h-1.5 rounded-full bg-white/15 pointer-events-none" />
+                  {/* Song Name & Artist right below Square Album Cover */}
                   <div
-                    className={`absolute left-0 h-1.5 rounded-full pointer-events-none ${
-                      seekJumpBurst && scrubProgress === null
-                        ? 'transition-[width] duration-[460ms] ease-[cubic-bezier(0.22,1.25,0.36,1)]'
-                        : ''
-                    }`}
+                    className="w-full text-center px-2 shrink-0 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]"
                     style={{
-                      width: `${progressPct}%`,
-                      background:
-                        'linear-gradient(90deg, var(--fs-primary, #e8437f), var(--fs-secondary, #8b3dff))',
-                      boxShadow:
-                        seekJumpBurst && scrubProgress === null
-                          ? '0 0 18px rgba(var(--fs-primary-rgb, 232, 67, 127), 0.9)'
-                          : '0 0 12px rgba(var(--fs-primary-rgb, 232, 67, 127), 0.58)',
+                      maxWidth: hideFullscreenUi ? '560px' : '390px',
+                      paddingTop: hideFullscreenUi ? '16px' : '12px',
+                      transition: reduced
+                        ? 'none'
+                        : 'max-width 520ms cubic-bezier(0.22, 1, 0.36, 1), padding-top 520ms cubic-bezier(0.22, 1, 0.36, 1)',
                     }}
                   >
-                    {seekJumpBurst > 0 && scrubProgress === null && (
-                      <span
-                        key={`fs-comet-${seekJumpBurst}`}
-                        aria-hidden="true"
-                        className="absolute right-0 top-1/2 w-8 h-3 rounded-full pointer-events-none lumina-seek-jump-comet"
-                        style={{
-                          background:
-                            'radial-gradient(circle, rgba(255,255,255,0.95) 0%, rgba(var(--fs-primary-rgb, 232, 67, 127), 0.55) 55%, transparent 100%)',
-                        }}
-                      />
-                    )}
+                    <h2
+                      data-lg-target="title"
+                      className="lumina-lg-title-main font-display text-lg sm:text-xl font-semibold text-white truncate"
+                    >
+                      {currentTrack ? currentTrack.title : 'LUMINA MUSIC'}
+                    </h2>
+                    <p
+                      data-lg-target="title-sub"
+                      className="lumina-lg-title-sub text-xs sm:text-sm text-white/80 truncate mt-0.5"
+                    >
+                      {currentTrack ? currentTrack.artist : '等待播放曲目'}
+                    </p>
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={effectiveDuration || 100}
-                    step={0.1}
-                    value={Math.min(displayTime, effectiveDuration || 100)}
-                    disabled={!currentTrack}
-                    onPointerDown={handleScrubPointerDown}
-                    onTouchStart={handleScrubPointerDown}
-                    onChange={(e) => handleScrubChange(e.target.value)}
-                    onPointerUp={(e) => handleScrubCommit(e.currentTarget.value)}
-                    onPointerCancel={(e) => handleScrubCommit(e.currentTarget.value)}
-                    onTouchEnd={(e) => handleScrubCommit(e.currentTarget.value)}
-                    aria-label="播放进度"
-                    className="lumina-range w-full relative z-10"
-                  />
                 </div>
-                <div className="flex justify-between text-[11px] text-white/55 font-mono-tabular mt-1">
-                  <span>{formatTime(displayTime)}</span>
-                  <span>{formatTime(effectiveDuration)}</span>
+
+                {/* Floating fine-tune bar shown only while Resize Mode is active in Hidden UI */}
+                {hideFullscreenUi && isCoverResizeMode && mvPhase === 'normal' && (
+                  <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 w-[min(92%,360px)] rounded-2xl bg-black/65 backdrop-blur-xl border border-white/18 px-4 py-2.5 shadow-2xl space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-white/75">
+                      <span>拖动封面四角或滑动调节大小</span>
+                      <span className="font-mono-tabular font-semibold text-white">
+                        {scalePct}%
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleResizeDelta(-24)}
+                        aria-label="缩小专辑封面"
+                        className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer shrink-0"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <input
+                        type="range"
+                        min={minHiddenPx}
+                        max={maxHiddenPx}
+                        step={1}
+                        value={hiddenCoverPx}
+                        onChange={(e) => {
+                          const nextPx = Number(e.target.value);
+                          if (Number.isFinite(nextPx) && hiddenBasePx > 0) {
+                            setHiddenCoverScale(
+                              Math.max(0.4, Math.min(1.45, nextPx / hiddenBasePx))
+                            );
+                          }
+                        }}
+                        aria-label="专辑封面大小滑块"
+                        className="lumina-range flex-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleResizeDelta(24)}
+                        aria-label="放大专辑封面"
+                        className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHiddenCoverScale(1)}
+                        title="重置默认大小"
+                        aria-label="重置默认大小"
+                        className="px-2 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center gap-1 text-[11px] text-white/90 cursor-pointer shrink-0"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>还原</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Lower area of left half: Progress bar + [Prev | Play/Pause | Next] */}
+                <div
+                  aria-hidden={hideFullscreenUi}
+                  className={`w-full max-w-[390px] shrink-0 overflow-hidden ${
+                    hideFullscreenUi ? 'pointer-events-none' : ''
+                  }`}
+                  style={{
+                    height: hideFullscreenUi ? '0px' : '136px',
+                    marginTop: hideFullscreenUi ? '0px' : '22px',
+                    opacity: hideFullscreenUi ? 0 : 1,
+                    transform: hideFullscreenUi
+                      ? 'translateY(14px) scale(0.96)'
+                      : 'translateY(0) scale(1)',
+                    transition: reduced
+                      ? 'none'
+                      : 'height 520ms cubic-bezier(0.22, 1, 0.36, 1), margin-top 520ms cubic-bezier(0.22, 1, 0.36, 1), opacity 360ms ease, transform 520ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    willChange: 'height, opacity, transform',
+                  }}
+                >
+                  <div className="pt-2 pb-1 space-y-5">
+                    {/* Fullscreen Minimalist Luminous Progress Bar */}
+                    <div className="w-full">
+                      <div
+                        className="group/bar relative flex items-center h-[30px]"
+                        onPointerMove={(e) => {
+                          if (!currentTrack || effectiveDuration <= 0) return;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const pct = Math.max(
+                            0,
+                            Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))
+                          );
+                          setFsHoverScrub({ pct: pct * 100, time: pct * effectiveDuration });
+                        }}
+                        onPointerLeave={() => setFsHoverScrub(null)}
+                      >
+                        {fsHoverScrub && scrubProgress === null && (
+                          <div
+                            className="pointer-events-none absolute -top-6 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-md border border-white/15 text-[10px] font-mono-tabular text-white/95 shadow-lg transition-opacity duration-150"
+                            style={{ left: `${Math.max(6, Math.min(94, fsHoverScrub.pct))}%` }}
+                          >
+                            {formatTime(fsHoverScrub.time)}
+                          </div>
+                        )}
+
+                        {/* Hairline track that thickens gently on hover/drag */}
+                        <div className="relative w-full h-[3px] group-hover/bar:h-[6px] rounded-full bg-white/[0.16] overflow-hidden transition-[height] duration-200 ease-out pointer-events-none">
+                          {/* Subtle directional track-change sweep */}
+                          {skipAnim && (
+                            <span
+                              key={`fs-sweep-${skipAnim.seq}`}
+                              aria-hidden="true"
+                              className={`absolute inset-y-0 w-1/2 rounded-full ${
+                                skipAnim.dir === 'next'
+                                  ? 'lumina-track-sweep-fwd'
+                                  : 'lumina-track-sweep-bwd'
+                              }`}
+                              style={{
+                                background:
+                                  'linear-gradient(90deg, transparent, rgba(255,255,255,0.85), transparent)',
+                              }}
+                            />
+                          )}
+                          {/* Hover preview ghost fill */}
+                          {fsHoverScrub && scrubProgress === null && (
+                            <div
+                              className="absolute inset-y-0 left-0 rounded-full bg-white/15"
+                              style={{ width: `${fsHoverScrub.pct}%` }}
+                            />
+                          )}
+                          {/* Active luminous fill */}
+                          <div
+                            className={`absolute inset-y-0 left-0 rounded-full overflow-hidden ${
+                              seekJumpBurst && scrubProgress === null
+                                ? 'transition-[width] duration-[460ms] ease-[cubic-bezier(0.22,1.25,0.36,1)]'
+                                : ''
+                            }`}
+                            style={{
+                              width: `${progressPct}%`,
+                              background:
+                                'linear-gradient(90deg, var(--fs-primary, #e8437f), var(--fs-secondary, #8b3dff))',
+                            }}
+                          >
+                            {isPlaying && !personalization.reducedMotion && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute inset-y-0 left-0 w-1/2 lumina-progress-shimmer"
+                                style={{
+                                  background:
+                                    'linear-gradient(90deg, transparent, rgba(255,255,255,0.52), transparent)',
+                                }}
+                              />
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Glowing leading droplet head */}
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-white transition-transform duration-200 ease-[cubic-bezier(0.22,1.35,0.36,1)] ${
+                            scrubProgress !== null
+                              ? 'scale-125'
+                              : 'scale-50 group-hover/bar:scale-110'
+                          }`}
+                          style={{
+                            left: `${progressPct}%`,
+                            boxShadow:
+                              seekJumpBurst && scrubProgress === null
+                                ? '0 0 18px rgba(var(--fs-primary-rgb, 232, 67, 127), 0.95), 0 0 6px rgba(255,255,255,0.9)'
+                                : '0 0 12px rgba(var(--fs-primary-rgb, 232, 67, 127), 0.75), 0 0 4px rgba(255,255,255,0.8)',
+                          }}
+                        />
+
+                        {seekJumpBurst > 0 && scrubProgress === null && (
+                          <span
+                            key={`fs-comet-${seekJumpBurst}`}
+                            aria-hidden="true"
+                            className="absolute top-1/2 -translate-x-full -translate-y-1/2 w-8 h-3 rounded-full pointer-events-none lumina-seek-jump-comet"
+                            style={{
+                              left: `${progressPct}%`,
+                              background:
+                                'radial-gradient(circle, rgba(255,255,255,0.95) 0%, rgba(var(--fs-primary-rgb, 232, 67, 127), 0.55) 55%, transparent 100%)',
+                            }}
+                          />
+                        )}
+
+                        <input
+                          type="range"
+                          min={0}
+                          max={effectiveDuration || 100}
+                          step={0.1}
+                          value={Math.min(displayTime, effectiveDuration || 100)}
+                          disabled={!currentTrack}
+                          onPointerDown={handleScrubPointerDown}
+                          onTouchStart={handleScrubPointerDown}
+                          onChange={(e) => handleScrubChange(e.target.value)}
+                          onPointerUp={(e) => handleScrubCommit(e.currentTarget.value)}
+                          onPointerCancel={(e) => handleScrubCommit(e.currentTarget.value)}
+                          onTouchEnd={(e) => handleScrubCommit(e.currentTarget.value)}
+                          aria-label="播放进度"
+                          className="lumina-range lumina-range-sleek w-full absolute inset-0 z-10"
+                        />
+                      </div>
+                      <div className="flex justify-between text-[11px] font-mono-tabular mt-0.5 tracking-wide">
+                        <span className="text-white/80">{formatTime(displayTime)}</span>
+                        <span className="text-white/45">{formatTime(effectiveDuration)}</span>
+                      </div>
+                    </div>
+
+                    {/* Fullscreen Minimalist Transport Controls */}
+                    <div className="flex items-center justify-center gap-7 sm:gap-9">
+                      <button
+                        type="button"
+                        onClick={() => triggerSkipWithAnim('prev')}
+                        title="上一首"
+                        aria-label="上一首"
+                        className="relative group/skip w-12 h-12 flex items-center justify-center rounded-full text-white/75 hover:text-white hover:bg-white/[0.08] active:scale-90 transition-all duration-200 cursor-pointer"
+                      >
+                        <SkipBack
+                          key={skipAnim?.dir === 'prev' ? `fs-prev-${skipAnim.seq}` : 'fs-prev-idle'}
+                          className={`w-[22px] h-[22px] transition-transform duration-200 group-hover/skip:-translate-x-0.5 ${
+                            skipAnim?.dir === 'prev' ? 'lumina-skip-nudge-prev' : ''
+                          }`}
+                          fill="currentColor"
+                        />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={triggerPlayWithRipple}
+                        title={isPlaying ? '暂停' : '播放'}
+                        aria-label={isPlaying ? '暂停' : '播放'}
+                        className="relative w-14 h-14 flex items-center justify-center rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/18 backdrop-blur-md text-white transition-all duration-200 hover:scale-105 active:scale-92 cursor-pointer"
+                      >
+                        {isPlaying && !personalization.reducedMotion && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -inset-1 rounded-full lumina-play-aura"
+                            style={{
+                              boxShadow:
+                                '0 0 22px rgba(var(--fs-primary-rgb, 232, 67, 127), 0.45)',
+                            }}
+                          />
+                        )}
+                        {playRippleSeq > 0 && !personalization.reducedMotion && (
+                          <span
+                            key={`fs-ripple-${playRippleSeq}`}
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 rounded-full border border-white/55 lumina-btn-ripple"
+                          />
+                        )}
+                        <span className="relative w-6 h-6 flex items-center justify-center">
+                          <Pause
+                            className={`absolute w-6 h-6 transition-all duration-250 ease-[cubic-bezier(0.22,1.35,0.36,1)] ${
+                              isPlaying
+                                ? 'opacity-100 scale-100 rotate-0'
+                                : 'opacity-0 scale-50 -rotate-45'
+                            }`}
+                            fill="currentColor"
+                          />
+                          <Play
+                            className={`absolute w-6 h-6 ml-0.5 transition-all duration-250 ease-[cubic-bezier(0.22,1.35,0.36,1)] ${
+                              isPlaying
+                                ? 'opacity-0 scale-50 rotate-45'
+                                : 'opacity-100 scale-100 rotate-0'
+                            }`}
+                            fill="currentColor"
+                          />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => triggerSkipWithAnim('next')}
+                        title="下一首"
+                        aria-label="下一首"
+                        className="relative group/skip w-12 h-12 flex items-center justify-center rounded-full text-white/75 hover:text-white hover:bg-white/[0.08] active:scale-90 transition-all duration-200 cursor-pointer"
+                      >
+                        <SkipForward
+                          key={skipAnim?.dir === 'next' ? `fs-next-${skipAnim.seq}` : 'fs-next-idle'}
+                          className={`w-[22px] h-[22px] transition-transform duration-200 group-hover/skip:translate-x-0.5 ${
+                            skipAnim?.dir === 'next' ? 'lumina-skip-nudge-next' : ''
+                          }`}
+                          fill="currentColor"
+                        />
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-
-              <div className="flex items-center justify-center gap-8 sm:gap-10">
-                <button
-                  type="button"
-                  onClick={playPrev}
-                  title="上一首"
-                  aria-label="上一首"
-                  className="min-w-[48px] min-h-[48px] flex items-center justify-center rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                >
-                  <SkipBack className="w-6 h-6" fill="currentColor" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={togglePlayPause}
-                  title={isPlaying ? '暂停' : '播放'}
-                  aria-label={isPlaying ? '暂停' : '播放'}
-                  className="min-w-[48px] min-h-[48px] flex items-center justify-center rounded-full text-white hover:bg-white/10 transition-colors cursor-pointer"
-                >
-                  {isPlaying ? (
-                    <Pause className="w-6 h-6" fill="currentColor" />
-                  ) : (
-                    <Play className="w-6 h-6 ml-0.5" fill="currentColor" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => playNext(true)}
-                  title="下一首"
-                  aria-label="下一首"
-                  className="min-w-[48px] min-h-[48px] flex items-center justify-center rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                >
-                  <SkipForward className="w-6 h-6" fill="currentColor" />
-                </button>
-              </div>
-            </div>
-          </section>
+              </section>
+            );
+          })()}
 
           {/* RIGHT HALF: Vertically Centered 3-Line Real-Time Synced Lyrics */}
           <section className="relative h-full min-h-0 min-w-0 flex items-center justify-center px-6 sm:px-10 lg:px-14 py-6 sm:py-10">
@@ -729,34 +1185,101 @@ export const PlayerPage: React.FC = () => {
               </div>
             ) : (
               <div className="w-full">
-                <div className="relative flex items-center h-7">
-                  <div className="absolute left-0 right-0 h-1.5 rounded-full bg-white/15 pointer-events-none" />
-                  <div
-                    className={`absolute left-0 h-1.5 rounded-full pointer-events-none ${
-                      seekJumpBurst && scrubProgress === null
-                        ? 'transition-[width] duration-[460ms] ease-[cubic-bezier(0.22,1.25,0.36,1)]'
-                        : ''
-                    }`}
-                    style={{
-                      width: `${progressPct}%`,
-                      background: `linear-gradient(90deg, ${activePalette.primary}, ${activePalette.secondary})`,
-                      boxShadow:
-                        seekJumpBurst && scrubProgress === null
-                          ? `0 0 18px ${activePalette.primary}d9`
-                          : undefined,
-                    }}
-                  >
-                    {seekJumpBurst > 0 && scrubProgress === null && (
+                <div
+                  className="group/bar relative flex items-center h-[30px]"
+                  onPointerMove={(e) => {
+                    if (!currentTrack || effectiveDuration <= 0) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const pct = Math.max(
+                      0,
+                      Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))
+                    );
+                    setMainHoverScrub({ pct: pct * 100, time: pct * effectiveDuration });
+                  }}
+                  onPointerLeave={() => setMainHoverScrub(null)}
+                >
+                  {mainHoverScrub && scrubProgress === null && (
+                    <div
+                      className="pointer-events-none absolute -top-6 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-md border border-white/15 text-[10px] font-mono-tabular text-white/95 shadow-lg transition-opacity duration-150"
+                      style={{ left: `${Math.max(6, Math.min(94, mainHoverScrub.pct))}%` }}
+                    >
+                      {formatTime(mainHoverScrub.time)}
+                    </div>
+                  )}
+
+                  {/* Minimalist track: crisp 4px at rest, swells smoothly to 6px on hover */}
+                  <div className="relative w-full h-[4px] group-hover/bar:h-[6px] rounded-full bg-white/[0.14] overflow-hidden transition-[height] duration-200 ease-out pointer-events-none">
+                    {skipAnim && (
                       <span
-                        key={`main-comet-${seekJumpBurst}`}
+                        key={`main-sweep-${skipAnim.seq}`}
                         aria-hidden="true"
-                        className="absolute right-0 top-1/2 w-8 h-3 rounded-full pointer-events-none lumina-seek-jump-comet"
+                        className={`absolute inset-y-0 w-1/2 rounded-full ${
+                          skipAnim.dir === 'next'
+                            ? 'lumina-track-sweep-fwd'
+                            : 'lumina-track-sweep-bwd'
+                        }`}
                         style={{
-                          background: `radial-gradient(circle, rgba(255,255,255,0.95) 0%, ${activePalette.primary}99 55%, transparent 100%)`,
+                          background:
+                            'linear-gradient(90deg, transparent, rgba(255,255,255,0.85), transparent)',
                         }}
                       />
                     )}
+                    {mainHoverScrub && scrubProgress === null && (
+                      <div
+                        className="absolute inset-y-0 left-0 rounded-full bg-white/14"
+                        style={{ width: `${mainHoverScrub.pct}%` }}
+                      />
+                    )}
+                    <div
+                      className={`absolute inset-y-0 left-0 rounded-full overflow-hidden ${
+                        seekJumpBurst && scrubProgress === null
+                          ? 'transition-[width] duration-[460ms] ease-[cubic-bezier(0.22,1.25,0.36,1)]'
+                          : ''
+                      }`}
+                      style={{
+                        width: `${progressPct}%`,
+                        background: `linear-gradient(90deg, ${activePalette.primary}, ${activePalette.secondary})`,
+                      }}
+                    >
+                      {isPlaying && !personalization.reducedMotion && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-y-0 left-0 w-1/2 lumina-progress-shimmer"
+                          style={{
+                            background:
+                              'linear-gradient(90deg, transparent, rgba(255,255,255,0.48), transparent)',
+                          }}
+                        />
+                      )}
+                    </div>
                   </div>
+
+                  {/* Minimalist luminous droplet head */}
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white transition-transform duration-200 ease-[cubic-bezier(0.22,1.35,0.36,1)] ${
+                      scrubProgress !== null
+                        ? 'scale-120'
+                        : 'scale-65 group-hover/bar:scale-105'
+                    }`}
+                    style={{
+                      left: `${progressPct}%`,
+                      boxShadow: `0 0 12px ${activePalette.primary}b8, 0 0 4px rgba(255,255,255,0.85)`,
+                    }}
+                  />
+
+                  {seekJumpBurst > 0 && scrubProgress === null && (
+                    <span
+                      key={`main-comet-${seekJumpBurst}`}
+                      aria-hidden="true"
+                      className="absolute top-1/2 -translate-x-full -translate-y-1/2 w-8 h-3 rounded-full pointer-events-none lumina-seek-jump-comet"
+                      style={{
+                        left: `${progressPct}%`,
+                        background: `radial-gradient(circle, rgba(255,255,255,0.95) 0%, ${activePalette.primary}99 55%, transparent 100%)`,
+                      }}
+                    />
+                  )}
+
                   <input
                     type="range"
                     min={0}
@@ -771,18 +1294,18 @@ export const PlayerPage: React.FC = () => {
                     onPointerCancel={(e) => handleScrubCommit(e.currentTarget.value)}
                     onTouchEnd={(e) => handleScrubCommit(e.currentTarget.value)}
                     aria-label="播放进度"
-                    className="lumina-range w-full relative z-10"
+                    className="lumina-range lumina-range-sleek w-full absolute inset-0 z-10"
                   />
                 </div>
-                <div className="flex justify-between text-[11px] text-white/55 font-mono-tabular mt-1">
-                  <span>{formatTime(displayTime)}</span>
-                  <span>{formatTime(effectiveDuration)}</span>
+                <div className="flex justify-between text-[11px] font-mono-tabular mt-0.5 tracking-wide">
+                  <span className="text-white/80">{formatTime(displayTime)}</span>
+                  <span className="text-white/45">{formatTime(effectiveDuration)}</span>
                 </div>
               </div>
             )}
 
-            {/* Primary Transport Controls */}
-            <div className="w-full mt-2 flex items-center justify-between">
+            {/* Minimalist Primary Transport Controls */}
+            <div className="w-full mt-3 flex items-center justify-between px-1">
               <button
                 type="button"
                 onClick={toggleShuffle}
@@ -792,48 +1315,101 @@ export const PlayerPage: React.FC = () => {
                     : '开启不重复随机播放'
                 }
                 aria-label="随机播放"
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full transition-colors cursor-pointer hover:bg-white/8"
-                style={{ color: shuffle ? activePalette.primary : 'rgba(255,255,255,0.6)' }}
+                className="relative min-w-[42px] min-h-[42px] flex items-center justify-center rounded-full transition-all duration-200 cursor-pointer hover:bg-white/[0.07] active:scale-90"
+                style={{ color: shuffle ? activePalette.primary : 'rgba(255,255,255,0.55)' }}
               >
-                <Shuffle className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={playPrev}
-                title="上一首"
-                aria-label="上一首"
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-white/85 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                <SkipBack className="w-5 h-5 sm:w-6 sm:h-6" fill="currentColor" />
-              </button>
-
-              <button
-                type="button"
-                onClick={togglePlayPause}
-                title={isPlaying ? '暂停' : '播放'}
-                aria-label={isPlaying ? '暂停' : '播放'}
-                className="rounded-full flex items-center justify-center text-white shadow-xl transition-transform active:scale-95 hover:scale-105 cursor-pointer w-14 h-14 sm:w-16 sm:h-16"
-                style={{
-                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.secondary})`,
-                  boxShadow: `0 12px 34px ${activePalette.primary}75`,
-                }}
-              >
-                {isPlaying ? (
-                  <Pause className="w-6 h-6 sm:w-7 sm:h-7" fill="currentColor" />
-                ) : (
-                  <Play className="w-6 h-6 sm:w-7 sm:h-7 ml-0.5" fill="currentColor" />
+                <Shuffle className="w-[17px] h-[17px]" />
+                {shuffle && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-1.5 w-1 h-1 rounded-full"
+                    style={{
+                      backgroundColor: activePalette.primary,
+                      boxShadow: `0 0 6px ${activePalette.primary}`,
+                    }}
+                  />
                 )}
               </button>
 
               <button
                 type="button"
-                onClick={() => playNext(true)}
+                onClick={() => triggerSkipWithAnim('prev')}
+                title="上一首"
+                aria-label="上一首"
+                className="group/skip min-w-[46px] min-h-[46px] flex items-center justify-center rounded-full text-white/82 hover:text-white hover:bg-white/[0.08] active:scale-90 transition-all duration-200 cursor-pointer"
+              >
+                <SkipBack
+                  key={skipAnim?.dir === 'prev' ? `main-prev-${skipAnim.seq}` : 'main-prev-idle'}
+                  className={`w-[22px] h-[22px] transition-transform duration-200 group-hover/skip:-translate-x-0.5 ${
+                    skipAnim?.dir === 'prev' ? 'lumina-skip-nudge-prev' : ''
+                  }`}
+                  fill="currentColor"
+                />
+              </button>
+
+              {/* Minimalist Luminous Pearl Play/Pause Button with Spring Icon Morph */}
+              <button
+                type="button"
+                onClick={triggerPlayWithRipple}
+                title={isPlaying ? '暂停' : '播放'}
+                aria-label={isPlaying ? '暂停' : '播放'}
+                className="relative rounded-full flex items-center justify-center transition-all duration-200 active:scale-90 hover:scale-[1.06] cursor-pointer w-[58px] h-[58px] sm:w-[62px] sm:h-[62px] bg-white/[0.96] text-[#140811]"
+                style={{
+                  boxShadow: isPlaying
+                    ? `0 12px 32px -6px ${activePalette.primary}90, 0 4px 14px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,1)`
+                    : '0 10px 26px -6px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,1)',
+                }}
+              >
+                {isPlaying && !personalization.reducedMotion && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -inset-1.5 rounded-full lumina-play-aura"
+                    style={{
+                      boxShadow: `0 0 28px ${activePalette.primary}66`,
+                    }}
+                  />
+                )}
+                {playRippleSeq > 0 && !personalization.reducedMotion && (
+                  <span
+                    key={`main-ripple-${playRippleSeq}`}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-full border border-white/70 lumina-btn-ripple"
+                  />
+                )}
+                <span className="relative w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center">
+                  <Pause
+                    className={`absolute w-6 h-6 sm:w-[26px] sm:h-[26px] transition-all duration-250 ease-[cubic-bezier(0.22,1.35,0.36,1)] ${
+                      isPlaying
+                        ? 'opacity-100 scale-100 rotate-0'
+                        : 'opacity-0 scale-50 -rotate-45'
+                    }`}
+                    fill="currentColor"
+                  />
+                  <Play
+                    className={`absolute w-6 h-6 sm:w-[26px] sm:h-[26px] ml-0.5 transition-all duration-250 ease-[cubic-bezier(0.22,1.35,0.36,1)] ${
+                      isPlaying
+                        ? 'opacity-0 scale-50 rotate-45'
+                        : 'opacity-100 scale-100 rotate-0'
+                    }`}
+                    fill="currentColor"
+                  />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => triggerSkipWithAnim('next')}
                 title="下一首"
                 aria-label="下一首"
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-white/85 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                className="group/skip min-w-[46px] min-h-[46px] flex items-center justify-center rounded-full text-white/82 hover:text-white hover:bg-white/[0.08] active:scale-90 transition-all duration-200 cursor-pointer"
               >
-                <SkipForward className="w-5 h-5 sm:w-6 sm:h-6" fill="currentColor" />
+                <SkipForward
+                  key={skipAnim?.dir === 'next' ? `main-next-${skipAnim.seq}` : 'main-next-idle'}
+                  className={`w-[22px] h-[22px] transition-transform duration-200 group-hover/skip:translate-x-0.5 ${
+                    skipAnim?.dir === 'next' ? 'lumina-skip-nudge-next' : ''
+                  }`}
+                  fill="currentColor"
+                />
               </button>
 
               <button
@@ -847,15 +1423,25 @@ export const PlayerPage: React.FC = () => {
                     : '顺序播放'
                 }
                 aria-label="循环模式"
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full transition-colors cursor-pointer hover:bg-white/8"
+                className="relative min-w-[42px] min-h-[42px] flex items-center justify-center rounded-full transition-all duration-200 cursor-pointer hover:bg-white/[0.07] active:scale-90"
                 style={{
-                  color: repeat !== 'off' ? activePalette.primary : 'rgba(255,255,255,0.6)',
+                  color: repeat !== 'off' ? activePalette.primary : 'rgba(255,255,255,0.55)',
                 }}
               >
                 {repeat === 'one' ? (
-                  <Repeat1 className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                  <Repeat1 className="w-[17px] h-[17px]" />
                 ) : (
-                  <Repeat className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+                  <Repeat className="w-[17px] h-[17px]" />
+                )}
+                {repeat !== 'off' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-1.5 w-1 h-1 rounded-full"
+                    style={{
+                      backgroundColor: activePalette.primary,
+                      boxShadow: `0 0 6px ${activePalette.primary}`,
+                    }}
+                  />
                 )}
               </button>
             </div>

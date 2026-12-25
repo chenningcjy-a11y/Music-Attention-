@@ -960,3 +960,162 @@ html[data-perf-blur="off"] [class*="backdrop-blur-2xl"] {
   background-color: rgba(20, 10, 18, 0.92) !important;
 }
 
+/* ==================== Minimalist Player Progress & Transport Animations ==================== */
+input[type="range"].lumina-range-sleek {
+  height: 30px;
+}
+
+input[type="range"].lumina-range-sleek::-webkit-slider-runnable-track {
+  height: 4px;
+  background: transparent;
+}
+
+input[type="range"].lumina-range-sleek::-webkit-slider-thumb {
+  width: 24px;
+  height: 24px;
+  margin-top: -10px;
+  background: transparent;
+  box-shadow: none;
+}
+
+input[type="range"].lumina-range-sleek:hover::-webkit-slider-thumb,
+input[type="range"].lumina-range-sleek:active::-webkit-slider-thumb {
+  transform: none;
+}
+
+input[type="range"].lumina-range-sleek::-moz-range-track {
+  height: 4px;
+  background: transparent;
+}
+
+input[type="range"].lumina-range-sleek::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  background: transparent;
+  box-shadow: none;
+}
+
+@keyframes luminaProgressShimmer {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+  }
+  100% {
+    transform: translate3d(240%, 0, 0);
+  }
+}
+
+.lumina-progress-shimmer {
+  animation: luminaProgressShimmer 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes luminaPlayAuraBreath {
+  0%, 100% {
+    opacity: 0.34;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.62;
+    transform: scale(1.08);
+  }
+}
+
+.lumina-play-aura {
+  animation: luminaPlayAuraBreath 2.8s ease-in-out infinite;
+}
+
+@keyframes luminaBtnRipple {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.86);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.52);
+  }
+}
+
+.lumina-btn-ripple {
+  animation: luminaBtnRipple 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes luminaSkipNudgePrev {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  28% {
+    transform: translate3d(-6px, 0, 0) scale(0.92);
+  }
+  65% {
+    transform: translate3d(2px, 0, 0) scale(1.04);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes luminaSkipNudgeNext {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  28% {
+    transform: translate3d(6px, 0, 0) scale(0.92);
+  }
+  65% {
+    transform: translate3d(-2px, 0, 0) scale(1.04);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.lumina-skip-nudge-prev {
+  animation: luminaSkipNudgePrev 420ms cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+.lumina-skip-nudge-next {
+  animation: luminaSkipNudgeNext 420ms cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+@keyframes luminaTrackSweepFwd {
+  0% {
+    opacity: 0.7;
+    transform: translate3d(-40%, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(140%, 0, 0);
+  }
+}
+
+@keyframes luminaTrackSweepBwd {
+  0% {
+    opacity: 0.7;
+    transform: translate3d(140%, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-40%, 0, 0);
+  }
+}
+
+.lumina-track-sweep-fwd {
+  animation: luminaTrackSweepFwd 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.lumina-track-sweep-bwd {
+  animation: luminaTrackSweepBwd 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lumina-progress-shimmer,
+  .lumina-play-aura,
+  .lumina-btn-ripple,
+  .lumina-skip-nudge-prev,
+  .lumina-skip-nudge-next,
+  .lumina-track-sweep-fwd,
+  .lumina-track-sweep-bwd {
+    animation: none !important;
+  }
+}
+
+

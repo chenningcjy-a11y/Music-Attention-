@@ -9,6 +9,13 @@ interface FullscreenCoverFluidStageProps {
   seekJumpSeq?: number;
   seekJumpDirection?: JumpDirection;
   reducedMotion?: boolean;
+  expanded?: boolean;
+  sizePx?: number;
+  resizable?: boolean;
+  isDraggingResize?: boolean;
+  onResizeDelta?: (deltaPx: number) => void;
+  onResizeStart?: () => void;
+  onResizeEnd?: () => void;
   onChangeCover?: (file: File) => void;
 }
 
@@ -18,9 +25,23 @@ export const FullscreenCoverFluidStage: React.FC<FullscreenCoverFluidStageProps>
   seekJumpSeq = 0,
   seekJumpDirection = 'none',
   reducedMotion = false,
+  expanded = false,
+  sizePx,
+  resizable = false,
+  isDraggingResize = false,
+  onResizeDelta,
+  onResizeStart,
+  onResizeEnd,
   onChangeCover,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    centerX: number;
+    centerY: number;
+    lastDist: number;
+    pointerId: number;
+  } | null>(null);
   // Double-buffered cover swap so switching songs never flashes a blank/dark frame
   const [shownCover, setShownCover] = useState<string | undefined>(coverUrl);
   const [incomingCover, setIncomingCover] = useState<string | undefined>(undefined);
@@ -87,18 +108,104 @@ export const FullscreenCoverFluidStage: React.FC<FullscreenCoverFluidStageProps>
       ? 'lumina-cover-jump-backward'
       : '';
 
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!resizable || !onResizeDelta || !frameRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = frameRef.current.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const dist = Math.hypot(e.clientX - centerX, e.clientY - centerY);
+    dragStateRef.current = {
+      centerX,
+      centerY,
+      lastDist: dist,
+      pointerId: e.pointerId,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    onResizeStart?.();
+  };
+
+  const handleResizePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId || !onResizeDelta) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const dist = Math.hypot(e.clientX - drag.centerX, e.clientY - drag.centerY);
+    const deltaDist = dist - drag.lastDist;
+    if (Math.abs(deltaDist) >= 0.25) {
+      drag.lastDist = dist;
+      // Multiply by 2 so square expands/shrinks symmetrically around its fixed center
+      onResizeDelta(deltaDist * 2);
+    }
+  };
+
+  const handleResizePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    dragStateRef.current = null;
+    onResizeEnd?.();
+  };
+
+  const handleWheelResize = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!resizable || !onResizeDelta) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const step = e.deltaY < 0 ? 18 : -18;
+    onResizeDelta(step);
+  };
+
+  const useExplicitSize = typeof sizePx === 'number' && Number.isFinite(sizePx) && sizePx > 0;
+  const smoothTransition =
+    isDraggingResize || reducedMotion
+      ? 'none'
+      : 'width 520ms cubic-bezier(0.22, 1.12, 0.36, 1), height 520ms cubic-bezier(0.22, 1.12, 0.36, 1), border-radius 520ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 520ms cubic-bezier(0.22, 1, 0.36, 1)';
+
   return (
-    <div className="relative flex items-center justify-center select-none group">
-      {/* Stationary album cover frame with subtle GPU spring response on long playback time-jumps */}
+    <div
+      className="relative flex items-center justify-center select-none group shrink-0"
+      onWheel={resizable ? handleWheelResize : undefined}
+    >
+      {/* Outer wrapper holds resize handles cleanly without clipping the rounded cover image */}
       <div
-        key={jumpBurst ? `cover-jump-${jumpBurst.seq}` : 'cover-idle'}
-        className={`relative w-[clamp(150px,min(35vh,30vw),340px)] aspect-square shrink-0 rounded-[28px] overflow-hidden bg-[#160812] ${jumpClass}`}
-        style={{
-          boxShadow:
-            '0 24px 64px rgba(0, 0, 0, 0.65), 0 8px 24px rgba(0, 0, 0, 0.42)',
-          transform: 'translateZ(0)',
-        }}
+        ref={frameRef}
+        className={`relative shrink-0 ${
+          useExplicitSize
+            ? ''
+            : expanded
+            ? 'w-[min(100%,46vh)] md:w-[min(100%,70vh)] aspect-square'
+            : 'w-[clamp(150px,min(35vh,30vw),340px)] aspect-square'
+        }`}
+        style={
+          useExplicitSize
+            ? {
+                width: `${sizePx}px`,
+                height: `${sizePx}px`,
+                transition: smoothTransition,
+                willChange: 'width, height',
+              }
+            : undefined
+        }
       >
+        {/* Stationary album cover frame with subtle GPU spring response on long playback time-jumps */}
+        <div
+          key={jumpBurst ? `cover-jump-${jumpBurst.seq}` : 'cover-idle'}
+          className={`relative w-full h-full overflow-hidden bg-[#160812] ${
+            resizable ? 'ring-2 ring-white/45 ring-offset-2 ring-offset-transparent' : ''
+          } ${jumpClass}`}
+          style={{
+            borderRadius: expanded ? '34px' : '28px',
+            boxShadow: expanded
+              ? '0 32px 90px rgba(0, 0, 0, 0.72), 0 12px 32px rgba(0, 0, 0, 0.48)'
+              : '0 24px 64px rgba(0, 0, 0, 0.65), 0 8px 24px rgba(0, 0, 0, 0.42)',
+            transition: smoothTransition,
+            transform: 'translateZ(0)',
+          }}
+        >
         {!shownCover && !incomingCover && (
           <div
             className="absolute inset-0 flex items-center justify-center"
@@ -175,6 +282,56 @@ export const FullscreenCoverFluidStage: React.FC<FullscreenCoverFluidStageProps>
             >
               <Camera className="w-4 h-4" />
             </button>
+          </>
+        )}
+        </div>
+
+        {/* Interactive 4-corner symmetric resize handles (shown only when resizable is active) */}
+        {resizable && (
+          <>
+            {(
+              [
+                {
+                  key: 'nw',
+                  pos: '-top-2.5 -left-2.5',
+                  cursor: 'cursor-nwse-resize',
+                  label: '拖动左上角调节大小',
+                },
+                {
+                  key: 'ne',
+                  pos: '-top-2.5 -right-2.5',
+                  cursor: 'cursor-nesw-resize',
+                  label: '拖动右上角调节大小',
+                },
+                {
+                  key: 'sw',
+                  pos: '-bottom-2.5 -left-2.5',
+                  cursor: 'cursor-nesw-resize',
+                  label: '拖动左下角调节大小',
+                },
+                {
+                  key: 'se',
+                  pos: '-bottom-2.5 -right-2.5',
+                  cursor: 'cursor-nwse-resize',
+                  label: '拖动右下角调节大小',
+                },
+              ] as const
+            ).map((handle) => (
+              <button
+                key={handle.key}
+                type="button"
+                aria-label={handle.label}
+                title={handle.label}
+                onPointerDown={handleResizePointerDown}
+                onPointerMove={handleResizePointerMove}
+                onPointerUp={handleResizePointerUp}
+                onPointerCancel={handleResizePointerUp}
+                style={{ touchAction: 'none' }}
+                className={`absolute ${handle.pos} w-7 h-7 rounded-full bg-white/95 hover:bg-white shadow-[0_4px_16px_rgba(0,0,0,0.55)] border-2 border-black/30 flex items-center justify-center z-30 transition-transform hover:scale-110 active:scale-95 ${handle.cursor}`}
+              >
+                <span className="w-2.5 h-2.5 rounded-full bg-black/55" />
+              </button>
+            ))}
           </>
         )}
       </div>
