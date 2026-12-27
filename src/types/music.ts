@@ -33,6 +33,10 @@ export type EqPresetName =
 
 export type ThemePresetId = 'burgundy' | 'violet' | 'emerald' | 'adaptive';
 
+export type SeasonalThemeId = 'none' | 'christmas';
+
+export type ChristmasOrnamentLevel = 1 | 2 | 3;
+
 export type AnimationIntensity = 'low' | 'balanced' | 'high';
 
 export type LyricJumpStyle = 'silk' | 'spring' | 'wave' | 'bloom' | 'glide';
@@ -269,6 +273,9 @@ export interface LiquidTypographySettings {
 
 export interface PersonalizationSettings {
   themePreset: ThemePresetId;
+  seasonalTheme?: SeasonalThemeId;
+  christmasIntroEnabled?: boolean;
+  christmasOrnamentLevel?: ChristmasOrnamentLevel;
   fontPreset: FontPresetId;
   customGlobalFont?: {
     family: string;

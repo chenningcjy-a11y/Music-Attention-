@@ -25,6 +25,12 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
+import {
+  claimAudioPlayback,
+  isAudioClaimCurrent,
+  registerAudioSource,
+  releaseAudioPlayback,
+} from '../../audio/playbackArbiter';
 import { useConfirmDialog } from '../../context/ConfirmDialogContext';
 import { useMusic } from '../../context/MusicContext';
 import { useTaskCenter } from '../../context/TaskCenterContext';
@@ -117,6 +123,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
 
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewUrlRef = useRef<string | null>(null);
+  const previewSeqRef = useRef<number>(0);
   const [previewPlaying, setPreviewPlaying] = useState<
     'vocal' | 'instrumental' | null
   >(null);
@@ -146,9 +153,21 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
     };
   }, [task.category, task.sourceTrackId, task.status, task.stemMeta]);
 
+  // Register with global playback arbiter so main player or any other preview stops this immediately
+  useEffect(() => {
+    return registerAudioSource('task-detail', () => {
+      previewSeqRef.current++;
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+      }
+      setPreviewPlaying(null);
+    });
+  }, []);
+
   // Clean up independent preview player on unmount or task change
   useEffect(() => {
     return () => {
+      previewSeqRef.current++;
       if (previewAudioRef.current) {
         previewAudioRef.current.pause();
         previewAudioRef.current.src = '';
@@ -157,6 +176,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
         URL.revokeObjectURL(previewUrlRef.current);
         previewUrlRef.current = null;
       }
+      releaseAudioPlayback('task-detail');
     };
   }, [task.id]);
 
@@ -166,11 +186,15 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
       previewAudioRef.current || (previewAudioRef.current = new Audio());
 
     if (previewPlaying === stemType && !audio.paused) {
+      previewSeqRef.current++;
       audio.pause();
       setPreviewPlaying(null);
+      releaseAudioPlayback('task-detail');
       return;
     }
 
+    const seq = ++previewSeqRef.current;
+    const claimToken = claimAudioPlayback('task-detail');
     pauseMainPlayer();
     if (previewUrlRef.current) {
       URL.revokeObjectURL(previewUrlRef.current);
@@ -180,13 +204,23 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
     const url = URL.createObjectURL(blob);
     previewUrlRef.current = url;
     audio.src = url;
-    audio.onended = () => setPreviewPlaying(null);
+    audio.onended = () => {
+      setPreviewPlaying(null);
+      releaseAudioPlayback('task-detail');
+    };
     try {
       await audio.play();
+      if (seq !== previewSeqRef.current || !isAudioClaimCurrent('task-detail', claimToken)) {
+        audio.pause();
+        setPreviewPlaying(null);
+        return;
+      }
       setPreviewPlaying(stemType);
     } catch {
-      showToast('无法播放试听音轨，请检查浏览器音频权限');
-      setPreviewPlaying(null);
+      if (seq === previewSeqRef.current) {
+        showToast('无法播放试听音轨，请检查浏览器音频权限');
+        setPreviewPlaying(null);
+      }
     }
   };
 

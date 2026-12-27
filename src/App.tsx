@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Disc3,
@@ -17,9 +17,19 @@ import {
   Play,
   Search,
   SlidersHorizontal,
+  Snowflake,
   Type,
   Wand2,
 } from 'lucide-react';
+import { ChristmasAtmosphere } from './components/christmas/ChristmasAtmosphere';
+import {
+  GoldenBellBow,
+  HollyCornerSprig,
+  MiniChristmasTree,
+  SantaHatOrnament,
+} from './components/christmas/ChristmasOrnaments';
+import { ChristmasWipeIntro } from './components/christmas/ChristmasWipeIntro';
+import type { ChristmasOrnamentLevel } from './types/music';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { QueueDrawer } from './components/QueueDrawer';
 import { DynamicBackground } from './components/visualizers/DynamicBackground';
@@ -142,6 +152,25 @@ const LuminaShell: React.FC = () => {
   const fsSingleTimerRef = useRef<number | null>(null);
   const isPureImmersive = activePage === 'karaoke';
   const isLockedStage = activePage === 'player' || activePage === 'lyrics';
+  const isChristmasTheme = personalization.seasonalTheme === 'christmas';
+  const xmasLevel: ChristmasOrnamentLevel =
+    personalization.christmasOrnamentLevel === 1 || personalization.christmasOrnamentLevel === 3
+      ? personalization.christmasOrnamentLevel
+      : 2;
+  const [showChristmasIntro, setShowChristmasIntro] = useState<boolean>(() => {
+    return (
+      personalization.seasonalTheme === 'christmas' &&
+      personalization.christmasIntroEnabled === true
+    );
+  });
+
+  useEffect(() => {
+    const onReplayIntro = () => {
+      setShowChristmasIntro(true);
+    };
+    window.addEventListener('lumina:replay-christmas-intro', onReplayIntro);
+    return () => window.removeEventListener('lumina:replay-christmas-intro', onReplayIntro);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -298,6 +327,16 @@ const LuminaShell: React.FC = () => {
         paused={isFullscreen && showMvVisually}
       />
 
+      {/* Seasonal Christmas Atmosphere (1-3 richness levels) */}
+      {isChristmasTheme && !isPureImmersive && (
+        <ChristmasAtmosphere
+          level={xmasLevel}
+          animationIntensity={personalization.animationIntensity}
+          reducedMotion={Boolean(personalization.reducedMotion)}
+          isFullscreen={isFullscreen}
+        />
+      )}
+
       {/* Persistent MV Stage / Audio Layer: visible in fullscreen player (or main player when enabled), audio-only elsewhere only when un-skipped theater phases need sound */}
       {hasActiveMvStage && activeMv && activeMvVideoUrl && (
         <>
@@ -336,19 +375,36 @@ const LuminaShell: React.FC = () => {
           <button
             type="button"
             onClick={() => setActivePage('player')}
-            className="w-full shrink-0 flex items-center justify-center lg:justify-start gap-3 px-2 py-1.5 cursor-pointer"
+            className="w-full shrink-0 flex items-center justify-center lg:justify-start gap-3 px-2 py-2 cursor-pointer relative"
           >
-            <div
-              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-lg"
-              style={{
-                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.secondary})`,
-              }}
-            >
-              <Disc3 className="w-5 h-5 text-white" />
+            <div className="relative shrink-0">
+              <div
+                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-lg"
+                style={{
+                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.secondary})`,
+                }}
+              >
+                <Disc3 className="w-5 h-5 text-white" />
+              </div>
+              {isChristmasTheme && (
+                <SantaHatOrnament
+                  className={`absolute -top-3.5 -left-2.5 -rotate-[18deg] z-10 ${
+                    xmasLevel === 3 ? 'w-8' : xmasLevel === 2 ? 'w-7' : 'w-6 opacity-90'
+                  } h-auto`}
+                />
+              )}
             </div>
             <span className="hidden lg:inline font-display text-lg font-bold tracking-tight text-white whitespace-nowrap">
               LUMINA MUSIC
             </span>
+            {isChristmasTheme && xmasLevel >= 2 && (
+              <MiniChristmasTree
+                twinkle={!personalization.reducedMotion}
+                className={`hidden lg:block ml-auto -mr-1 shrink-0 ${
+                  xmasLevel === 3 ? 'w-6' : 'w-5 opacity-85'
+                } h-auto`}
+              />
+            )}
           </button>
 
           {/* Navigation Items */}
@@ -400,7 +456,14 @@ const LuminaShell: React.FC = () => {
         <div className="shrink-0 pt-2 space-y-2.5">
           {/* Mini Docked Now-Playing Control on Sidebar when away from Player */}
           {currentTrack && activePage !== 'player' && (
-            <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-2 flex items-center gap-2.5">
+            <div className="relative rounded-2xl bg-white/[0.06] border border-white/10 p-2 flex items-center gap-2.5">
+              {isChristmasTheme && xmasLevel >= 2 && (
+                <HollyCornerSprig
+                  className={`absolute -top-2.5 -right-2 z-10 ${
+                    xmasLevel === 3 ? 'w-8' : 'w-6 opacity-85'
+                  } h-auto`}
+                />
+              )}
               <button
                 type="button"
                 onClick={() => setActivePage('player')}
@@ -441,6 +504,29 @@ const LuminaShell: React.FC = () => {
                 )}
               </button>
             </div>
+          )}
+          {/* Subtle Christmas Fullscreen Wipe Replay Trigger when Christmas Theme is Active */}
+          {isChristmasTheme && (
+            <button
+              type="button"
+              onClick={() => setShowChristmasIntro(true)}
+              title="打开圣诞全屏擦拭画境"
+              className={`relative w-full min-h-[38px] flex items-center justify-center lg:justify-start gap-2.5 px-3 py-1.5 rounded-2xl border text-xs font-medium text-[#f6dfa8] transition-all cursor-pointer whitespace-nowrap ${
+                xmasLevel === 3
+                  ? 'bg-[#c83b46]/28 hover:bg-[#c83b46]/38 border-[#f2cf8c]/55 shadow-[0_0_20px_rgba(230,181,98,0.22)]'
+                  : 'bg-[#e6b562]/14 hover:bg-[#e6b562]/24 border-[#e6b562]/30'
+              }`}
+            >
+              <Snowflake className="w-4 h-4 shrink-0 text-[#f2cf8c]" />
+              <span className="hidden lg:inline truncate">圣诞霜窗画境</span>
+              {xmasLevel >= 2 && (
+                <GoldenBellBow
+                  className={`hidden lg:block absolute -top-3 -right-1.5 ${
+                    xmasLevel === 3 ? 'w-8' : 'w-6 opacity-90'
+                  } h-auto`}
+                />
+              )}
+            </button>
           )}
         </div>
         </aside>
@@ -490,23 +576,28 @@ const LuminaShell: React.FC = () => {
       {/* Unified Floating Bottom-Left Fullscreen Control (iOS 27 Liquid Glass) */}
       {!isFullscreen && !isPureImmersive && (
         <div className="fixed bottom-16 md:bottom-4 left-3 z-30 flex items-center">
-          <LiquidGlassButton
-            onClick={handleUnifiedFullscreenClick}
-            texture={personalization.liquidButtonTexture || 'crystal'}
-            tint={personalization.liquidButtonTint || 'cover'}
-            motion={personalization.liquidButtonMotion || 'jelly'}
-            active={isBrowserFullscreen}
-            size="md"
-            title={
-              isBrowserFullscreen
-                ? '点击进入全屏展示，快速双击退出浏览器全屏'
-                : '点击开启浏览器全屏，再次点击进入全屏展示，快速双击退出浏览器全屏'
-            }
-            aria-label="全屏展示"
-          >
-            <Maximize2 className="w-3.5 h-3.5 shrink-0" />
-            <span>全屏展示</span>
-          </LiquidGlassButton>
+          <div className="relative">
+            {isChristmasTheme && xmasLevel === 3 && (
+              <SantaHatOrnament className="absolute -top-3.5 -left-2 w-7 h-auto -rotate-[16deg] z-20" />
+            )}
+            <LiquidGlassButton
+              onClick={handleUnifiedFullscreenClick}
+              texture={personalization.liquidButtonTexture || 'crystal'}
+              tint={personalization.liquidButtonTint || 'cover'}
+              motion={personalization.liquidButtonMotion || 'jelly'}
+              active={isBrowserFullscreen}
+              size="md"
+              title={
+                isBrowserFullscreen
+                  ? '点击进入全屏展示，快速双击退出浏览器全屏'
+                  : '点击开启浏览器全屏，再次点击进入全屏展示，快速双击退出浏览器全屏'
+              }
+              aria-label="全屏展示"
+            >
+              <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+              <span>全屏展示</span>
+            </LiquidGlassButton>
+          </div>
         </div>
       )}
 
@@ -556,6 +647,14 @@ const LuminaShell: React.FC = () => {
         <div className="fixed top-4 right-4 z-50 max-w-sm px-4 py-2.5 rounded-2xl bg-[#1f0914]/92 backdrop-blur-xl border border-white/15 text-xs text-white shadow-2xl pointer-events-none">
           {toastMessage}
         </div>
+      )}
+
+      {/* Fullscreen Frosted-Glass Wipe Christmas Opening Experience with Diagonal Particle Dissolve */}
+      {showChristmasIntro && (
+        <ChristmasWipeIntro
+          onClose={() => setShowChristmasIntro(false)}
+          reducedMotion={Boolean(personalization.reducedMotion)}
+        />
       )}
     </div>
   );

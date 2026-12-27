@@ -8,7 +8,7 @@ import {
   getMdxModelDescriptor,
   MDX_MODEL_OPTIONS,
   MDX_SINGLE_MODELS,
-  MdxSingleModelSpec,
+  type MdxSingleModelSpec,
   normalizeBuiltInMdxModelId,
 } from '../../src/audio/mdxDsp.ts';
 

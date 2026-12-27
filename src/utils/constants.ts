@@ -259,6 +259,9 @@ export function resolveLiquidTypography(
 
 export const DEFAULT_PERSONALIZATION: PersonalizationSettings = {
   themePreset: 'adaptive',
+  seasonalTheme: 'christmas',
+  christmasIntroEnabled: false,
+  christmasOrnamentLevel: 2,
   fontPreset: 'modern',
   liquidTypography: DEFAULT_LIQUID_TYPOGRAPHY,
   followCoverColor: true,

@@ -422,6 +422,9 @@ export const MvStageLayer: React.FC<MvStageLayerProps> = React.memo(({
   };
 
   const safePauseVideo = (video: HTMLVideoElement) => {
+    if (!video.paused) {
+      video.pause();
+    }
     const pending = pendingPlayRef.current;
     if (pending) {
       pending
@@ -431,10 +434,6 @@ export const MvStageLayer: React.FC<MvStageLayerProps> = React.memo(({
             video.pause();
           }
         });
-      return;
-    }
-    if (!video.paused) {
-      video.pause();
     }
   };
 

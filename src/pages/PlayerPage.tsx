@@ -8,7 +8,6 @@ import {
   Film,
   Heart,
   ListMusic,
-  Loader2,
   Maximize2,
   Mic2,
   Minimize2,
@@ -18,7 +17,6 @@ import {
   Pencil,
   Play,
   Plus,
-  RefreshCw,
   Repeat,
   Repeat1,
   RotateCcw,
@@ -26,20 +24,13 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
-  Sparkles,
-  Square,
+  SlidersHorizontal,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import {
-  DEFAULT_MDX_MODEL_ID,
-  MDX_MODEL_OPTIONS,
-  normalizeBuiltInMdxModelId,
-} from '../audio/mdxDsp';
 import { TrackInfoEditModal } from '../components/TrackInfoEditModal';
 import { TrackPackageExportModal } from '../components/export/TrackPackageExportModal';
-import { VocalBackgroundControl } from '../components/audio/VocalBackgroundControl';
 import { FullscreenThreeLineLyrics } from '../components/lyrics/FullscreenThreeLineLyrics';
 import { LyricsEditorModal } from '../components/lyrics/LyricsEditorModal';
 import { LyricsSearchModal } from '../components/lyrics/LyricsSearchModal';
@@ -47,9 +38,13 @@ import { LyricsView } from '../components/lyrics/LyricsView';
 import { FullscreenCoverFluidStage } from '../components/visualizers/FullscreenCoverFluidStage';
 import { LiquidWaveCanvas } from '../components/visualizers/LiquidWaveCanvas';
 import { LiquidGlassButton } from '../components/ui/LiquidGlassButton';
+import {
+  GoldenBellBow,
+  HollyCornerSprig,
+  MiniChristmasTree,
+  SantaHatOrnament,
+} from '../components/christmas/ChristmasOrnaments';
 import { useMusic, usePlaybackTime } from '../context/MusicContext';
-import { useTaskCenter } from '../context/TaskCenterContext';
-import type { BuiltInMdxModelId } from '../types/music';
 import {
   formatBitrate,
   formatSampleRate,
@@ -61,8 +56,6 @@ export const PlayerPage: React.FC = () => {
   const {
     currentTrack,
     isPlaying,
-    volume,
-    muted,
     shuffle,
     repeat,
     showLyricsInPlayer,
@@ -73,15 +66,10 @@ export const PlayerPage: React.FC = () => {
     setActivePage,
     activePalette,
     personalization,
-    audioSettings,
-    currentTrackStemMeta,
-    updateAudioSettings,
     togglePlayPause,
     playNext,
     playPrev,
     seekTo,
-    setVolume,
-    toggleMute,
     toggleShuffle,
     cycleRepeat,
     toggleFavorite,
@@ -99,6 +87,9 @@ export const PlayerPage: React.FC = () => {
     skipMvPhase,
     seekMvTimeline,
     openWebSongSearch,
+    audioSettings,
+    currentTrackStemMeta,
+    updateAudioSettings,
   } = useMusic();
 
   const liquidTypo = resolveLiquidTypography(personalization);
@@ -133,32 +124,10 @@ export const PlayerPage: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [trackInfoEditOpen, setTrackInfoEditOpen] = useState(false);
-  const [vocalMixerOpen, setVocalMixerOpen] = useState(false);
-  const [showReSeparateInMixer, setShowReSeparateInMixer] = useState(false);
-  const [mixerModelId, setMixerModelId] = useState<BuiltInMdxModelId>(() => {
-    try {
-      return normalizeBuiltInMdxModelId(localStorage.getItem('lumina_mdx_model_id'));
-    } catch {
-      return DEFAULT_MDX_MODEL_ID;
-    }
-  });
   const [exportModalOpen, setExportModalOpen] = useState(false);
-
-  const {
-    enqueueStemSeparationTask,
-    getActiveStemTaskForTrack,
-    getLatestStemTaskForTrack,
-    pauseTask,
-    resumeTask,
-    cancelTask,
-  } = useTaskCenter();
-
-  const activeMixerStemTask = currentTrack
-    ? getActiveStemTaskForTrack(currentTrack.id)
-    : undefined;
-  const latestMixerStemTask = currentTrack
-    ? getLatestStemTaskForTrack(currentTrack.id)
-    : undefined;
+  const [stemVolumeOpen, setStemVolumeOpen] = useState(false);
+  const stemVolumePopoverRef = useRef<HTMLDivElement | null>(null);
+  const stemVolumeBtnRef = useRef<HTMLButtonElement | null>(null);
   const [showExitHint, setShowExitHint] = useState(false);
   const [hideFullscreenUi, setHideFullscreenUi] = useState(false);
   const [isCoverResizeMode, setIsCoverResizeMode] = useState(false);
@@ -209,6 +178,32 @@ export const PlayerPage: React.FC = () => {
     }
     togglePlayPause();
   }, [personalization.reducedMotion, togglePlayPause]);
+
+  useEffect(() => {
+    if (!currentTrackStemMeta) {
+      setStemVolumeOpen(false);
+    }
+  }, [currentTrackId, currentTrackStemMeta]);
+
+  useEffect(() => {
+    if (!stemVolumeOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (stemVolumePopoverRef.current?.contains(target)) return;
+      if (stemVolumeBtnRef.current?.contains(target)) return;
+      setStemVolumeOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setStemVolumeOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [stemVolumeOpen]);
 
   const triggerSkipWithAnim = useCallback(
     (dir: 'prev' | 'next') => {
@@ -1079,20 +1074,51 @@ export const PlayerPage: React.FC = () => {
       >
         {/* Left Column: Vinyl Stage + Track Info + Transport Controls */}
         <section
-          className={`relative flex flex-col items-center justify-center min-h-0 ${
+          className={`relative flex flex-col items-center justify-center min-w-0 min-h-0 ${
             showLyricsInPlayer ? 'md:col-span-6 lg:col-span-5' : 'w-full'
           }`}
         >
           {/* Stationary rounded-rectangle album cover matching fullscreen playback */}
-          <FullscreenCoverFluidStage
-            coverUrl={currentTrack?.coverDataUrl}
-            title={currentTrack?.title || 'LUMINA MUSIC'}
-            trackId={currentTrack?.id}
-            seekJumpSeq={seekJumpSeq}
-            seekJumpDirection={seekJumpDirection}
-            reducedMotion={Boolean(personalization.reducedMotion)}
-            onChangeCover={currentTrack ? handleChangeCover : undefined}
-          />
+          <div className="relative flex items-center justify-center">
+            {personalization.seasonalTheme === 'christmas' && (() => {
+              const lvl =
+                personalization.christmasOrnamentLevel === 1 ||
+                personalization.christmasOrnamentLevel === 3
+                  ? personalization.christmasOrnamentLevel
+                  : 2;
+              return (
+                <>
+                  <SantaHatOrnament
+                    className={`absolute -top-5 left-3 sm:left-4 z-20 -rotate-[14deg] ${
+                      lvl === 3 ? 'w-16 sm:w-20' : lvl === 2 ? 'w-14 sm:w-16' : 'w-11 sm:w-12 opacity-88'
+                    } h-auto`}
+                  />
+                  {lvl >= 2 && (
+                    <GoldenBellBow
+                      className={`absolute -top-3 right-3 sm:right-4 z-20 lumina-xmas-sway ${
+                        lvl === 3 ? 'w-14 sm:w-16' : 'w-11 sm:w-12 opacity-90'
+                      } h-auto`}
+                    />
+                  )}
+                  {lvl === 3 && (
+                    <MiniChristmasTree
+                      twinkle={!personalization.reducedMotion}
+                      className="hidden sm:block absolute -bottom-2 -left-10 z-10 w-14 h-auto opacity-90 drop-shadow-[0_0_20px_rgba(246,210,126,0.28)]"
+                    />
+                  )}
+                </>
+              );
+            })()}
+            <FullscreenCoverFluidStage
+              coverUrl={currentTrack?.coverDataUrl}
+              title={currentTrack?.title || 'LUMINA MUSIC'}
+              trackId={currentTrack?.id}
+              seekJumpSeq={seekJumpSeq}
+              seekJumpDirection={seekJumpDirection}
+              reducedMotion={Boolean(personalization.reducedMotion)}
+              onChangeCover={currentTrack ? handleChangeCover : undefined}
+            />
+          </div>
 
           {/* Track Identity & Genuine Technical Metadata */}
           <div className="w-full text-center px-2 max-w-md mt-2 space-y-1.5">
@@ -1446,576 +1472,454 @@ export const PlayerPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Secondary Action Strip: Volume + Favorite + Queue + Lyrics + Fullscreen */}
-            <div className="w-full mt-2 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 flex-1 max-w-[165px]">
-                <button
-                  type="button"
-                  onClick={toggleMute}
-                  aria-label={muted ? '取消静音' : '静音'}
-                  className="min-w-[36px] min-h-[36px] flex items-center justify-center text-white/65 hover:text-white transition-colors cursor-pointer"
+            {/* Secondary Action Strip: Uniform compact icon buttons */}
+            <div className="relative w-full max-w-full mt-2.5 flex flex-wrap items-center justify-center gap-1.5 px-1">
+              {stemVolumeOpen && currentTrack && currentTrackStemMeta && (
+                <div
+                  ref={stemVolumePopoverRef}
+                  role="dialog"
+                  aria-label="人声与伴奏音量调节"
+                  className="absolute bottom-[calc(100%+10px)] left-1/2 -translate-x-1/2 z-30 w-[min(92vw,304px)] p-3.5 rounded-2xl bg-[#181014]/95 backdrop-blur-2xl border border-white/14 shadow-[0_18px_50px_rgba(0,0,0,0.6)] space-y-3"
                 >
-                  {muted || volume === 0 ? (
-                    <VolumeX className="w-4 h-4" />
-                  ) : (
-                    <Volume2 className="w-4 h-4" />
-                  )}
-                </button>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={muted ? 0 : volume}
-                  onChange={(e) => setVolume(parseFloat(e.target.value))}
-                  aria-label="音量"
-                  className="lumina-range w-full"
-                />
-              </div>
-
-              <div className="flex items-center gap-1">
-                {!currentTrack && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <SlidersHorizontal
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: activePalette.primary }}
+                      />
+                      <span className="text-xs font-semibold text-white truncate">
+                        人声与伴奏音量
+                      </span>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => openWebSongSearch('')}
-                      className="px-3 py-1.5 rounded-xl text-xs font-medium text-white flex items-center gap-1.5 cursor-pointer"
-                      style={{
-                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.secondary})`,
-                      }}
+                      onClick={() => setStemVolumeOpen(false)}
+                      aria-label="关闭音量调节"
+                      className="w-6 h-6 rounded-lg flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
                     >
-                      <Search className="w-3.5 h-3.5" />
-                      全网搜歌
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActivePage('library')}
-                      className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs text-white flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <FileMusic className="w-3.5 h-3.5" />
-                      导入歌曲
-                    </button>
-                  </div>
-                )}
-
-                {currentTrack && (
-                  <button
-                    type="button"
-                    onClick={() => toggleFavorite(currentTrack.id)}
-                    title={currentTrack.favorite ? '取消收藏' : '收藏歌曲'}
-                    aria-label="收藏歌曲"
-                    className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-white/10 transition-colors cursor-pointer"
-                    style={{
-                      color: currentTrack.favorite
-                        ? activePalette.primary
-                        : 'rgba(255,255,255,0.65)',
-                    }}
-                  >
-                    <Heart
-                      className="w-[18px] h-[18px]"
-                      fill={currentTrack.favorite ? 'currentColor' : 'none'}
-                    />
-                  </button>
-                )}
-
-                  <>
-                    <button
-                      type="button"
-                      disabled={!currentTrack}
-                      onClick={() => {
-                        if (currentTrack) setSearchOpen(true);
-                      }}
-                      title="搜索歌词"
-                      aria-label="搜索歌词"
-                      className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-white/65 hover:text-white hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      <Search className="w-[18px] h-[18px]" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setVocalMixerOpen((v) => !v)}
-                      title="人声与伴奏独立调节"
-                      aria-label="人声与伴奏独立调节"
-                      className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-white/10 transition-colors cursor-pointer"
-                      style={{
-                        color:
-                          vocalMixerOpen ||
-                          (audioSettings.stemModeActive && currentTrackStemMeta) ||
-                          audioSettings.vocalAccompanimentBalance !== 0
-                            ? activePalette.primary
-                            : 'rgba(255,255,255,0.65)',
-                      }}
-                    >
-                      <Mic2 className="w-[18px] h-[18px]" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsQueueOpen(true)}
-                      title="播放队列"
-                      aria-label="打开播放队列"
-                      className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-white/65 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                    >
-                      <ListMusic className="w-[18px] h-[18px]" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setActivePage('mv')}
-                      title="MV 剧场与独立网页播放"
-                      aria-label="MV 剧场"
-                      className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-white/10 transition-colors cursor-pointer"
-                      style={{
-                        color: activeMv
-                          ? activePalette.primary
-                          : 'rgba(255,255,255,0.65)',
-                      }}
-                    >
-                      <Film className="w-[18px] h-[18px]" />
-                    </button>
-
-                    {currentTrack && (
-                      <button
-                        type="button"
-                        onClick={() => setActivePage('karaoke')}
-                        title="开启 K 歌模式（实时音准条与逐句打分）"
-                        aria-label="K 歌"
-                        className="min-h-[40px] px-3 rounded-xl bg-white/10 hover:bg-white/18 border border-white/14 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-                      >
-                        <Mic2 className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-                        <span>K 歌</span>
-                      </button>
-                    )}
-
-                    {currentTrack && (
-                      <button
-                        type="button"
-                        onClick={() => setExportModalOpen(true)}
-                        title="下载同款效果视频"
-                        aria-label="下载同款效果视频"
-                        className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-white/75 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                      >
-                        <Download className="w-[18px] h-[18px]" />
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={toggleFullscreen}
-                      title="全屏展示"
-                      aria-label="全屏展示"
-                      className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-white/65 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                    >
-                      <Maximize2 className="w-[18px] h-[18px]" />
-                    </button>
-                  </>
-              </div>
-            </div>
-          </div>
-
-          {/* Floating Vocal / Instrumental Quick Mixer Panel */}
-          {vocalMixerOpen && (
-            <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-30 w-full max-w-md p-4 rounded-2xl bg-[#190610]/94 backdrop-blur-lg border border-white/18 shadow-2xl space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <span className="text-xs font-semibold text-white block">
-                    {currentTrackStemMeta
-                      ? 'AI 人声与伴奏 / 背景分离调节'
-                      : 'AI 人声与伴奏分离'}
-                  </span>
-                  {currentTrackStemMeta?.modelName && (
-                    <span className="text-[10px] text-fuchsia-200/75 truncate block">
-                      当前模型：{currentTrackStemMeta.modelName}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {currentTrackStemMeta && (
-                    <button
-                      type="button"
-                      onClick={() => setShowReSeparateInMixer((v) => !v)}
-                      className="px-2 py-1 rounded-lg bg-white/8 hover:bg-white/15 border border-white/12 text-[11px] text-white/80 flex items-center gap-1 cursor-pointer"
-                    >
-                      <RefreshCw className="w-3 h-3" />
-                      <span>{showReSeparateInMixer ? '返回调节' : '换模型重分'}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVocalMixerOpen(false);
-                      setShowReSeparateInMixer(false);
-                    }}
-                    aria-label="关闭人声与伴奏调节"
-                    className="p-1 rounded-lg text-white/60 hover:text-white hover:bg-white/10 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              {currentTrackStemMeta && !showReSeparateInMixer ? (
-                <div className="space-y-3">
-                  {/* 4 Quick Audio Routing Modes */}
-                  <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-black/40 border border-white/10">
-                    <button
-                      type="button"
-                      onClick={() => updateAudioSettings({ stemModeActive: false })}
-                      className={`py-1.5 px-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
-                        !audioSettings.stemModeActive
-                          ? 'bg-white/16 text-white'
-                          : 'text-white/60 hover:text-white'
-                      }`}
-                    >
-                      原始音频
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateAudioSettings({
-                          stemModeActive: true,
-                          vocalGain: 100,
-                          vocalMuted: false,
-                          instrumentalGain: 100,
-                          instrumentalMuted: false,
-                        })
-                      }
-                      className={`py-1.5 px-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
-                        audioSettings.stemModeActive &&
-                        !audioSettings.vocalMuted &&
-                        !audioSettings.instrumentalMuted &&
-                        audioSettings.vocalGain > 0 &&
-                        audioSettings.instrumentalGain > 0
-                          ? 'bg-gradient-to-r from-fuchsia-500/80 to-indigo-500/80 text-white'
-                          : 'text-white/60 hover:text-white'
-                      }`}
-                    >
-                      AI 混合
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateAudioSettings({
-                          stemModeActive: true,
-                          vocalGain: 100,
-                          vocalMuted: false,
-                          instrumentalGain: 0,
-                          instrumentalMuted: false,
-                        })
-                      }
-                      className={`py-1.5 px-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
-                        audioSettings.stemModeActive &&
-                        !audioSettings.vocalMuted &&
-                        audioSettings.vocalGain > 0 &&
-                        (audioSettings.instrumentalMuted || audioSettings.instrumentalGain === 0)
-                          ? 'bg-fuchsia-500/75 text-white'
-                          : 'text-white/60 hover:text-white'
-                      }`}
-                    >
-                      纯人声
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateAudioSettings({
-                          stemModeActive: true,
-                          vocalGain: 0,
-                          vocalMuted: false,
-                          instrumentalGain: 100,
-                          instrumentalMuted: false,
-                        })
-                      }
-                      className={`py-1.5 px-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
-                        audioSettings.stemModeActive &&
-                        !audioSettings.instrumentalMuted &&
-                        audioSettings.instrumentalGain > 0 &&
-                        (audioSettings.vocalMuted || audioSettings.vocalGain === 0)
-                          ? 'bg-indigo-500/75 text-white'
-                          : 'text-white/60 hover:text-white'
-                      }`}
-                    >
-                      纯伴奏
+                      <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
-                  <div>
-                    <div className="flex justify-between items-center text-xs mb-1">
+                  {/* Quick mode segmented switcher */}
+                  {(() => {
+                    const isOrig = !audioSettings.stemModeActive;
+                    const isVocalOnly =
+                      audioSettings.stemModeActive &&
+                      !audioSettings.vocalMuted &&
+                      audioSettings.instrumentalMuted;
+                    const isInstOnly =
+                      audioSettings.stemModeActive &&
+                      audioSettings.vocalMuted &&
+                      !audioSettings.instrumentalMuted;
+                    const isMix =
+                      audioSettings.stemModeActive &&
+                      !audioSettings.vocalMuted &&
+                      !audioSettings.instrumentalMuted;
+                    const modeItems: Array<{
+                      key: 'orig' | 'mix' | 'vocal' | 'inst';
+                      label: string;
+                      active: boolean;
+                      onClick: () => void;
+                    }> = [
+                      {
+                        key: 'orig',
+                        label: '原声',
+                        active: isOrig,
+                        onClick: () => updateAudioSettings({ stemModeActive: false }),
+                      },
+                      {
+                        key: 'mix',
+                        label: '混合',
+                        active: isMix,
+                        onClick: () =>
+                          updateAudioSettings({
+                            stemModeActive: true,
+                            vocalMuted: false,
+                            instrumentalMuted: false,
+                            vocalGain: audioSettings.vocalGain > 0 ? audioSettings.vocalGain : 100,
+                            instrumentalGain:
+                              audioSettings.instrumentalGain > 0
+                                ? audioSettings.instrumentalGain
+                                : 100,
+                          }),
+                      },
+                      {
+                        key: 'vocal',
+                        label: '纯人声',
+                        active: isVocalOnly,
+                        onClick: () =>
+                          updateAudioSettings({
+                            stemModeActive: true,
+                            vocalMuted: false,
+                            instrumentalMuted: true,
+                            vocalGain: audioSettings.vocalGain > 0 ? audioSettings.vocalGain : 100,
+                          }),
+                      },
+                      {
+                        key: 'inst',
+                        label: '纯伴奏',
+                        active: isInstOnly,
+                        onClick: () =>
+                          updateAudioSettings({
+                            stemModeActive: true,
+                            vocalMuted: true,
+                            instrumentalMuted: false,
+                            instrumentalGain:
+                              audioSettings.instrumentalGain > 0
+                                ? audioSettings.instrumentalGain
+                                : 100,
+                          }),
+                      },
+                    ];
+
+                    return (
+                      <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                        {modeItems.map((item) => (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={item.onClick}
+                            className={`h-7 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
+                              item.active
+                                ? 'bg-white/18 text-white shadow-sm'
+                                : 'text-white/55 hover:text-white/85 hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Vocal Gain Slider */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
                       <button
                         type="button"
                         onClick={() =>
                           updateAudioSettings({
                             stemModeActive: true,
                             vocalMuted: !audioSettings.vocalMuted,
+                            vocalGain:
+                              audioSettings.vocalMuted && audioSettings.vocalGain === 0
+                                ? 100
+                                : audioSettings.vocalGain,
                           })
                         }
-                        className="flex items-center gap-1.5 text-fuchsia-200 hover:text-white cursor-pointer"
+                        className="flex items-center gap-1.5 text-white/80 hover:text-white transition-colors cursor-pointer"
+                        title={audioSettings.vocalMuted ? '取消人声静音' : '静音人声'}
                       >
                         {audioSettings.vocalMuted || audioSettings.vocalGain === 0 ? (
-                          <VolumeX className="w-3.5 h-3.5 text-white/50" />
+                          <VolumeX className="w-3.5 h-3.5 text-white/45" />
                         ) : (
-                          <Volume2 className="w-3.5 h-3.5" />
+                          <Volume2
+                            className="w-3.5 h-3.5"
+                            style={{ color: activePalette.primary }}
+                          />
                         )}
-                        <span>Vocal · 人声</span>
+                        <span>人声</span>
                       </button>
-                      <span className="font-mono-tabular text-white">
-                        {audioSettings.vocalMuted ? '0% (静音)' : `${audioSettings.vocalGain}%`}
+                      <span className="font-mono-tabular text-white/65">
+                        {audioSettings.vocalMuted ? '已静音' : `${Math.round(audioSettings.vocalGain)}%`}
                       </span>
                     </div>
                     <input
                       type="range"
                       min={0}
                       max={200}
-                      value={audioSettings.vocalMuted ? 0 : audioSettings.vocalGain}
-                      onChange={(e) =>
+                      step={1}
+                      value={audioSettings.vocalMuted ? 0 : Math.round(audioSettings.vocalGain)}
+                      onChange={(e) => {
+                        const value = Number(e.target.value);
                         updateAudioSettings({
                           stemModeActive: true,
-                          vocalGain: Number(e.target.value),
-                          vocalMuted: false,
-                        })
-                      }
-                      aria-label="快捷人声音量"
-                      className="lumina-range w-full"
+                          vocalGain: value,
+                          vocalMuted: value === 0,
+                        });
+                      }}
+                      aria-label="人声音量"
+                      className="w-full h-1.5 rounded-full bg-white/15 appearance-none cursor-pointer"
+                      style={{ accentColor: activePalette.primary }}
                     />
                   </div>
 
-                  <div>
-                    <div className="flex justify-between items-center text-xs mb-1">
+                  {/* Instrumental Gain Slider */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
                       <button
                         type="button"
                         onClick={() =>
                           updateAudioSettings({
                             stemModeActive: true,
                             instrumentalMuted: !audioSettings.instrumentalMuted,
+                            instrumentalGain:
+                              audioSettings.instrumentalMuted &&
+                              audioSettings.instrumentalGain === 0
+                                ? 100
+                                : audioSettings.instrumentalGain,
                           })
                         }
-                        className="flex items-center gap-1.5 text-indigo-200 hover:text-white cursor-pointer"
+                        className="flex items-center gap-1.5 text-white/80 hover:text-white transition-colors cursor-pointer"
+                        title={audioSettings.instrumentalMuted ? '取消伴奏静音' : '静音伴奏'}
                       >
                         {audioSettings.instrumentalMuted || audioSettings.instrumentalGain === 0 ? (
-                          <VolumeX className="w-3.5 h-3.5 text-white/50" />
+                          <VolumeX className="w-3.5 h-3.5 text-white/45" />
                         ) : (
-                          <Volume2 className="w-3.5 h-3.5" />
+                          <Volume2
+                            className="w-3.5 h-3.5"
+                            style={{ color: activePalette.secondary }}
+                          />
                         )}
-                        <span>Instrumental · 伴奏 / 背景节拍</span>
+                        <span>伴奏</span>
                       </button>
-                      <span className="font-mono-tabular text-white">
+                      <span className="font-mono-tabular text-white/65">
                         {audioSettings.instrumentalMuted
-                          ? '0% (静音)'
-                          : `${audioSettings.instrumentalGain}%`}
+                          ? '已静音'
+                          : `${Math.round(audioSettings.instrumentalGain)}%`}
                       </span>
                     </div>
                     <input
                       type="range"
                       min={0}
                       max={200}
+                      step={1}
                       value={
                         audioSettings.instrumentalMuted
                           ? 0
-                          : audioSettings.instrumentalGain
+                          : Math.round(audioSettings.instrumentalGain)
                       }
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const value = Number(e.target.value);
                         updateAudioSettings({
                           stemModeActive: true,
-                          instrumentalGain: Number(e.target.value),
-                          instrumentalMuted: false,
-                        })
-                      }
-                      aria-label="快捷伴奏音量"
-                      className="lumina-range w-full"
+                          instrumentalGain: value,
+                          instrumentalMuted: value === 0,
+                        });
+                      }}
+                      aria-label="伴奏音量"
+                      className="w-full h-1.5 rounded-full bg-white/15 appearance-none cursor-pointer"
+                      style={{ accentColor: activePalette.secondary }}
                     />
                   </div>
 
-                  {activeMixerStemTask && (
-                    <div className="rounded-xl bg-white/6 border border-white/12 p-2.5 space-y-1.5 text-[11px]">
-                      <div className="flex justify-between text-fuchsia-200">
-                        <span className="truncate">{activeMixerStemTask.stageLabel}</span>
-                        <span className="font-mono-tabular shrink-0 ml-2">
-                          {activeMixerStemTask.progress}%
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${Math.max(4, activeMixerStemTask.progress)}%`,
-                            background: 'linear-gradient(90deg, #e8437f, #8b5cf6)',
-                          }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {/* Direct AI Separation Launcher */}
-                  <div className="rounded-xl bg-white/[0.045] border border-white/12 p-3 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-white/85 font-medium flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-fuchsia-300" />
-                        <span>AI 神经网络分离人声与伴奏</span>
-                      </span>
-                    </div>
-
-                    <select
-                      value={mixerModelId}
-                      onChange={(e) => {
-                        const nextId = normalizeBuiltInMdxModelId(e.target.value);
-                        setMixerModelId(nextId);
-                        try {
-                          localStorage.setItem('lumina_mdx_model_id', nextId);
-                        } catch {
-                          // ignore
-                        }
-                      }}
-                      aria-label="选择 AI 分离模型"
-                      className="w-full bg-black/40 border border-white/14 rounded-xl px-2.5 py-1.5 text-[11px] text-white outline-none cursor-pointer"
-                    >
-                      {MDX_MODEL_OPTIONS.map((m) => (
-                        <option key={m.id} value={m.id} className="bg-[#1b0816] text-white">
-                          {m.shortLabel} — {m.name}
-                        </option>
-                      ))}
-                    </select>
-
-                    {activeMixerStemTask ? (
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between text-[11px] text-fuchsia-200 gap-2">
-                          <span className="flex items-center gap-1.5 truncate">
-                            {activeMixerStemTask.status === 'running' && (
-                              <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                            )}
-                            <span className="truncate">
-                              {activeMixerStemTask.stageLabel}
-                              {activeMixerStemTask.stepLabel
-                                ? ` · ${activeMixerStemTask.stepLabel}`
-                                : ''}
-                            </span>
-                          </span>
-                          <span className="font-mono-tabular shrink-0">
-                            {activeMixerStemTask.progress}%
-                          </span>
-                        </div>
-                        <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                          <div
-                            className="h-full rounded-full transition-all"
-                            style={{
-                              width: `${Math.max(4, activeMixerStemTask.progress)}%`,
-                              background: 'linear-gradient(90deg, #e8437f, #6366f1)',
-                            }}
-                          />
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {activeMixerStemTask.status === 'paused' ? (
-                            <button
-                              type="button"
-                              onClick={() => void resumeTask(activeMixerStemTask.id)}
-                              className="flex-1 py-1.5 rounded-lg bg-white/12 hover:bg-white/18 text-[11px] text-white flex items-center justify-center gap-1 cursor-pointer"
-                            >
-                              <Play className="w-3 h-3" fill="currentColor" />
-                              <span>继续</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => void pauseTask(activeMixerStemTask.id)}
-                              className="flex-1 py-1.5 rounded-lg bg-white/10 hover:bg-white/16 text-[11px] text-white/85 flex items-center justify-center gap-1 cursor-pointer"
-                            >
-                              <Pause className="w-3 h-3" />
-                              <span>暂停</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void cancelTask(activeMixerStemTask.id)}
-                            className="flex-1 py-1.5 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-[11px] text-white flex items-center justify-center gap-1 cursor-pointer"
-                          >
-                            <Square className="w-3 h-3" fill="currentColor" />
-                            <span>停止</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={!currentTrack}
-                        onClick={async () => {
-                          if (!currentTrack) return;
-                          try {
-                            await enqueueStemSeparationTask(currentTrack, {
-                              mdxModelId: mixerModelId,
-                            });
-                            setShowReSeparateInMixer(false);
-                          } catch {
-                            // Toast shown by enqueueStemSeparationTask
+                  {audioSettings.stemModeActive &&
+                    (audioSettings.vocalMuted || audioSettings.vocalGain === 0) &&
+                    (audioSettings.instrumentalMuted || audioSettings.instrumentalGain === 0) && (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-amber-500/12 border border-amber-400/25 text-[11px] text-amber-200/90">
+                        <span>人声与伴奏均已静音</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateAudioSettings({
+                              stemModeActive: true,
+                              vocalMuted: false,
+                              instrumentalMuted: false,
+                              vocalGain: 100,
+                              instrumentalGain: 100,
+                            })
                           }
-                        }}
-                        className="w-full py-2 px-3 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-1.5 shadow-lg cursor-pointer disabled:opacity-40"
-                        style={{
-                          background: 'linear-gradient(135deg, #e8437f, #7c3aed)',
-                        }}
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>
-                          {currentTrackStemMeta
-                            ? '使用所选模型重新分离'
-                            : '立即 AI 分离人声与伴奏'}
-                        </span>
-                      </button>
+                          className="font-semibold text-amber-100 underline underline-offset-2 cursor-pointer shrink-0"
+                        >
+                          恢复
+                        </button>
+                      </div>
                     )}
-
-                    {!activeMixerStemTask &&
-                      latestMixerStemTask &&
-                      (latestMixerStemTask.status === 'error' ||
-                        latestMixerStemTask.status === 'interrupted') &&
-                      latestMixerStemTask.errorMessage && (
-                        <p className="text-[11px] text-rose-200/90 leading-relaxed">
-                          上次分离未完成：{latestMixerStemTask.errorMessage}
-                        </p>
-                      )}
-                  </div>
-
-                  {!currentTrackStemMeta && (
-                    <>
-                      <VocalBackgroundControl
-                        balance={audioSettings.vocalAccompanimentBalance}
-                        palette={activePalette}
-                        compact
-                        onChange={(val) =>
-                          updateAudioSettings({
-                            vocalAccompanimentBalance: val,
-                            masterEnabled: true,
-                            qualityMode:
-                              audioSettings.qualityMode === 'original'
-                                ? 'high'
-                                : audioSettings.qualityMode,
-                          })
-                        }
-                      />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          setVocalMixerOpen(false);
-                          if (isFullscreen) await exitFullscreen();
-                          setActivePage('audio');
-                        }}
-                        className="w-full py-1.5 px-3 rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-[11px] text-white/80 transition-colors cursor-pointer"
-                      >
-                        前往「音质与音效」查看高级分离设置与电平表 →
-                      </button>
-                    </>
-                  )}
                 </div>
               )}
+
+              <button
+                type="button"
+                disabled={!currentTrack}
+                onClick={() => {
+                  if (currentTrack) setExportModalOpen(true);
+                }}
+                title={currentTrack ? '下载同款效果视频与歌曲包' : '请先选择或导入一首歌曲'}
+                aria-label="下载"
+                className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-white/65 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Download className="w-[18px] h-[18px]" />
+              </button>
+
+              {!currentTrack && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openWebSongSearch('')}
+                    className="min-h-[38px] px-3 rounded-xl text-xs font-medium text-white flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.secondary})`,
+                    }}
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    全网搜歌
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActivePage('library')}
+                    className="min-h-[38px] px-3 rounded-xl bg-white/10 hover:bg-white/15 text-xs text-white flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    <FileMusic className="w-3.5 h-3.5" />
+                    导入歌曲
+                  </button>
+                </>
+              )}
+
+              {currentTrack && (
+                <button
+                  type="button"
+                  onClick={() => toggleFavorite(currentTrack.id)}
+                  title={currentTrack.favorite ? '取消收藏' : '收藏歌曲'}
+                  aria-label="收藏歌曲"
+                  className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                  style={{
+                    color: currentTrack.favorite
+                      ? activePalette.primary
+                      : 'rgba(255,255,255,0.65)',
+                  }}
+                >
+                  <Heart
+                    className="w-[18px] h-[18px]"
+                    fill={currentTrack.favorite ? 'currentColor' : 'none'}
+                  />
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={!currentTrack}
+                onClick={() => {
+                  if (currentTrack) setSearchOpen(true);
+                }}
+                title="搜索歌词"
+                aria-label="搜索歌词"
+                className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-white/65 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Search className="w-[18px] h-[18px]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsQueueOpen(true)}
+                title="播放队列"
+                aria-label="打开播放队列"
+                className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-white/65 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+              >
+                <ListMusic className="w-[18px] h-[18px]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActivePage('mv')}
+                title="MV 剧场与独立网页播放"
+                aria-label="MV 剧场"
+                className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                style={{
+                  color: activeMv
+                    ? activePalette.primary
+                    : 'rgba(255,255,255,0.65)',
+                }}
+              >
+                <Film className="w-[18px] h-[18px]" />
+              </button>
+
+              {currentTrack && (
+                <button
+                  type="button"
+                  onClick={() => setActivePage('karaoke')}
+                  title="开启 K 歌模式（实时音准条与逐句打分）"
+                  aria-label="K 歌"
+                  className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-white/65 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                >
+                  <Mic2 className="w-[18px] h-[18px]" />
+                </button>
+              )}
+
+              {currentTrack && currentTrackStemMeta && (
+                <button
+                  ref={stemVolumeBtnRef}
+                  type="button"
+                  onClick={() => setStemVolumeOpen((open) => !open)}
+                  title="调节人声与伴奏音量"
+                  aria-label="调节人声与伴奏音量"
+                  aria-expanded={stemVolumeOpen}
+                  className="relative min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                  style={{
+                    color:
+                      stemVolumeOpen || audioSettings.stemModeActive
+                        ? activePalette.primary
+                        : 'rgba(255,255,255,0.65)',
+                  }}
+                >
+                  <SlidersHorizontal className="w-[18px] h-[18px]" />
+                  {audioSettings.stemModeActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-1 w-1 h-1 rounded-full"
+                      style={{
+                        backgroundColor: activePalette.primary,
+                        boxShadow: `0 0 6px ${activePalette.primary}`,
+                      }}
+                    />
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                title="全屏展示"
+                aria-label="全屏展示"
+                className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-white/65 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+              >
+                <Maximize2 className="w-[18px] h-[18px]" />
+              </button>
             </div>
-          )}
+          </div>
         </section>
 
         {/* Right Column: Glassmorphic Real-Time Synced Lyrics Panel */}
         {showLyricsInPlayer && (
           <section
-            className="md:col-span-6 lg:col-span-7 min-h-0 flex flex-col backdrop-blur-lg rounded-3xl bg-white/[0.045] border border-white/10 p-5 sm:p-7 shadow-[0_24px_70px_rgba(0,0,0,0.45)] h-[320px] md:h-[calc(100dvh-140px)] max-h-[680px]"
-            style={{ transform: 'translateZ(0)', contain: 'layout style paint' }}
+            className="relative md:col-span-6 lg:col-span-7 min-w-0 min-h-0 flex flex-col backdrop-blur-lg rounded-3xl bg-white/[0.045] border border-white/10 p-5 sm:p-7 shadow-[0_24px_70px_rgba(0,0,0,0.45)] h-[320px] md:h-[calc(100dvh-140px)] max-h-[680px]"
+            style={{ transform: 'translateZ(0)', contain: 'layout style' }}
           >
+            {personalization.seasonalTheme === 'christmas' && (() => {
+              const lvl =
+                personalization.christmasOrnamentLevel === 1 ||
+                personalization.christmasOrnamentLevel === 3
+                  ? personalization.christmasOrnamentLevel
+                  : 2;
+              if (lvl === 1) {
+                return (
+                  <HollyCornerSprig className="absolute -top-2.5 -right-2 z-20 w-9 h-auto opacity-82" />
+                );
+              }
+              return (
+                <>
+                  <SantaHatOrnament
+                    className={`absolute -top-4 -left-3 z-20 -rotate-[16deg] ${
+                      lvl === 3 ? 'w-12 sm:w-14' : 'w-10 opacity-90'
+                    } h-auto`}
+                  />
+                  <GoldenBellBow
+                    className={`absolute -top-3.5 -right-3 z-20 ${
+                      lvl === 3 ? 'w-14 sm:w-16 lumina-xmas-sway' : 'w-11 opacity-92'
+                    } h-auto`}
+                  />
+                  {lvl === 3 && (
+                    <>
+                      <HollyCornerSprig className="absolute -bottom-2.5 -left-2 z-20 w-11 h-auto rotate-12 opacity-88" />
+                      <MiniChristmasTree
+                        twinkle={!personalization.reducedMotion}
+                        className="absolute -bottom-2 right-2 z-10 w-11 sm:w-12 h-auto opacity-82 drop-shadow-[0_0_16px_rgba(246,210,126,0.28)]"
+                      />
+                    </>
+                  )}
+                </>
+              );
+            })()}
             <LyricsView
               lyricsRaw={currentTrack?.lyricsRaw}
               currentTime={currentTime}

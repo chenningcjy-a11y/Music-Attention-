@@ -961,18 +961,18 @@ export class LuminaAudioEngine {
       this.primingClearTimer = null;
     }
     this.stopStemSources();
+    this.audioEl.pause();
     const pending = this.pendingPlayPromise;
     if (pending) {
       pending
         .catch(() => {})
         .finally(() => {
           if (op === this.playOpSeq) {
+            this.stopStemSources();
             this.audioEl.pause();
           }
         });
-      return;
     }
-    this.audioEl.pause();
   }
 
   public seek(timeSec: number): void {

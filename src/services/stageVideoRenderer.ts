@@ -1,5 +1,6 @@
 import { Muxer as Mp4Muxer, StreamTarget as Mp4StreamTarget } from 'mp4-muxer';
 import { Muxer as WebmMuxer, StreamTarget as WebmStreamTarget } from 'webm-muxer';
+import { createWebCodecsMp4Reader } from './webcodecsMp4Reader';
 import {
   MvExportAlignmentVerification,
   MvExportCheckpointMeta,
@@ -2060,7 +2061,8 @@ function resampleStereoAudioBuffer(
 async function seekVideoExact(
   videoEl: HTMLVideoElement,
   targetSec: number,
-  ticker?: BackgroundSafeTicker | null
+  ticker?: BackgroundSafeTicker | null,
+  timeoutMs = 3000
 ): Promise<void> {
   if (!Number.isFinite(targetSec)) return;
   const maxDur =
@@ -2097,9 +2099,9 @@ async function seekVideoExact(
       }
     };
     if (ticker) {
-      void ticker.waitMs(3000).then(done);
+      void ticker.waitMs(timeoutMs).then(done);
     } else {
-      fallbackTimer = window.setTimeout(done, 3000);
+      fallbackTimer = window.setTimeout(done, timeoutMs);
     }
     videoEl.addEventListener('seeked', onSeeked, { once: true });
     videoEl.addEventListener('error', done, { once: true });
@@ -2521,15 +2523,16 @@ class SequentialMvVideoReader implements MvFrameReader {
       return;
     }
 
-    // 2. Direct deterministic frame positioning for zero stutter during offline rendering
-    if (Math.abs(diff) > 0.002) {
-      try {
-        this.videoEl.currentTime = clamped;
-      } catch {
-        // ignore
-      }
+    // 2. Frame-awaited deterministic positioning so every output frame uses a REAL decoded MV frame
+    //    (prevents async seek cancellations and repeated-frame stutter on fallback <video> readers)
+    if (Math.abs(diff) > 0.004) {
+      this.safePause();
+      this.hasRvfcFrameSinceSeek = false;
+      await seekVideoExact(this.videoEl, clamped, this.ticker, 1000);
     }
     const finalEff = this.getEffectiveVideoTime();
+    this.lastRvfcMediaTime = finalEff;
+    this.lastClockTime = finalEff;
     this.captureCurrentFrameIfAdvanced(finalEff);
   }
 }
@@ -2707,7 +2710,7 @@ async function prepareOfflineMvAssets(
       }
 
       const mvAudioBuffer = await decodeMvAudioTrack(mvRecord, overrideBlob);
-      reader = new SequentialMvVideoReader(videoEl, mvRecord.durationSec || 0);
+      reader = new SequentialMvVideoReader(videoEl, mvRecord.durationSec || 0, 3840);
       return {
         mvReader: reader,
         videoEl,
@@ -2722,6 +2725,26 @@ async function prepareOfflineMvAssets(
   };
 
   const tryPrepareFromBlob = async (blob: Blob): Promise<PreparedOfflineMvAssets | null> => {
+    // Primary path: Hardware-accelerated WebCodecs VideoDecoder + mp4box exact PTS reader
+    // Zero async seek races, zero stutter, native source resolution, bounded 2 MB read-ahead memory.
+    try {
+      const wcReader = await createWebCodecsMp4Reader(blob, mvRecord.durationSec || 0);
+      if (wcReader) {
+        const mvAudioBuffer = await decodeMvAudioTrack(mvRecord, blob);
+        return {
+          mvReader: wcReader,
+          videoEl: null,
+          mvDurationSec: wcReader.durationSec || mvRecord.durationSec || 0,
+          mvAudioBuffer,
+          dispose: () => {
+            wcReader.dispose();
+          },
+        };
+      }
+    } catch {
+      // Automatically fall back to frame-awaited <video> reader below
+    }
+
     blobUrl = URL.createObjectURL(blob);
     const first = await attemptPrepareVideoEl(blobUrl, true, blob);
     if (first) return first;
@@ -3702,7 +3725,7 @@ export function startStageVideoRender(
           let actualRenderedSec = targetDuration;
           const dt = 1 / fps;
           const keyframeInterval = fps; // 1-second GOP for smooth scrubbing & zero decode stalls
-          const checkpointIntervalFrames = Math.max(fps * 12, 360);
+          const checkpointIntervalFrames = Math.max(fps * 24, 720);
           const lyricsOffsetMs = options.track.lyricsOffsetMs || 0;
           const containerLabel =
             codecSupport.container === 'mp4'
@@ -4151,8 +4174,8 @@ export function startStageVideoRender(
             }
 
             const nowPerf = performance.now();
-            const needsVideoBackpressure = videoEncoder.encodeQueueSize > 8;
-            const needsAudioBackpressure = audioEncoder.encodeQueueSize > 24;
+            const needsVideoBackpressure = videoEncoder.encodeQueueSize > 6;
+            const needsAudioBackpressure = audioEncoder.encodeQueueSize > 20;
             const needsUiTick = nowPerf - lastYieldPerf >= 12 || frameIdx === resumeStartFrameIdx;
 
             if (needsVideoBackpressure || needsAudioBackpressure || needsUiTick || isLastFrame) {

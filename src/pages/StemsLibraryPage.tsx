@@ -20,6 +20,12 @@ import {
   X,
 } from 'lucide-react';
 import { formatStemRefineChips } from '../audio/musicLabMath';
+import {
+  claimAudioPlayback,
+  isAudioClaimCurrent,
+  registerAudioSource,
+  releaseAudioPlayback,
+} from '../audio/playbackArbiter';
 import { useConfirmDialog } from '../context/ConfirmDialogContext';
 import { useMusic } from '../context/MusicContext';
 import { useTaskCenter } from '../context/TaskCenterContext';
@@ -105,10 +111,11 @@ export const StemsLibraryPage: React.FC = () => {
   const [sortBy, setSortBy] = useState<'recent' | 'title' | 'size'>('recent');
   const [selectedVersionByTrack, setSelectedVersionByTrack] = useState<Record<string, string>>({});
 
-  // Preview audio state (isolated HTMLAudioElement so main player state is untouched)
+  // Preview audio state (isolated HTMLAudioElement coordinated by global playbackArbiter)
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlsRef = useRef<{ cacheKey: string; vocalUrl: string; instUrl: string } | null>(null);
   const recordCacheRef = useRef<Map<string, TrackStemsRecord>>(new Map());
+  const previewSeqRef = useRef<number>(0);
 
   const [loadingVersionKey, setLoadingVersionKey] = useState<string | null>(null);
   const [previewTrackId, setPreviewTrackId] = useState<string | null>(null);
@@ -249,6 +256,7 @@ export const StemsLibraryPage: React.FC = () => {
   }, []);
 
   const stopPreview = useCallback(() => {
+    previewSeqRef.current++;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.src = '';
@@ -259,10 +267,25 @@ export const StemsLibraryPage: React.FC = () => {
     setPreviewPlaying(false);
     setPreviewCurrentTime(0);
     setPreviewDuration(0);
+    setLoadingVersionKey(null);
+    releaseAudioPlayback('stems-library');
   }, [revokePreviewUrls]);
+
+  // Register with global playback arbiter so main player or any other preview stops this immediately
+  useEffect(() => {
+    return registerAudioSource('stems-library', () => {
+      previewSeqRef.current++;
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+      setLoadingVersionKey(null);
+      setPreviewPlaying(false);
+    });
+  }, []);
 
   useEffect(() => {
     return () => {
+      previewSeqRef.current++;
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.src = '';
@@ -270,6 +293,7 @@ export const StemsLibraryPage: React.FC = () => {
       }
       revokePreviewUrls();
       recordCacheRef.current.clear();
+      releaseAudioPlayback('stems-library');
     };
   }, [revokePreviewUrls]);
 
@@ -357,12 +381,21 @@ export const StemsLibraryPage: React.FC = () => {
         urlsRef.current?.cacheKey === verKey
       ) {
         if (!audio.paused) {
+          previewSeqRef.current++;
           audio.pause();
           setPreviewPlaying(false);
+          releaseAudioPlayback('stems-library');
         } else {
+          const seq = ++previewSeqRef.current;
+          const claimToken = claimAudioPlayback('stems-library');
           pauseMainPlayer();
           try {
             await audio.play();
+            if (seq !== previewSeqRef.current || !isAudioClaimCurrent('stems-library', claimToken)) {
+              audio.pause();
+              setPreviewPlaying(false);
+              return;
+            }
             setPreviewPlaying(true);
           } catch {
             showToast('无法播放试听音轨，请检查浏览器音频权限');
@@ -391,9 +424,16 @@ export const StemsLibraryPage: React.FC = () => {
         };
         audio.addEventListener('loadedmetadata', onCanPlay);
         if (wasPlaying || !previewPlaying) {
+          const seq = ++previewSeqRef.current;
+          const claimToken = claimAudioPlayback('stems-library');
           pauseMainPlayer();
           try {
             await audio.play();
+            if (seq !== previewSeqRef.current || !isAudioClaimCurrent('stems-library', claimToken)) {
+              audio.pause();
+              setPreviewPlaying(false);
+              return;
+            }
             setPreviewPlaying(true);
           } catch {
             setPreviewPlaying(false);
@@ -402,9 +442,18 @@ export const StemsLibraryPage: React.FC = () => {
         return;
       }
 
+      // Immediately stop main player and any other preview BEFORE async IndexedDB blob read
+      const seq = ++previewSeqRef.current;
+      const claimToken = claimAudioPlayback('stems-library');
+      pauseMainPlayer();
+      audio.pause();
+      setPreviewPlaying(false);
       setLoadingVersionKey(verKey);
       try {
         const rec = await loadRecordForMeta(ver);
+        if (seq !== previewSeqRef.current || !isAudioClaimCurrent('stems-library', claimToken)) {
+          return;
+        }
         if (!rec) {
           showToast('未在本地缓存中找到该版本的分离音轨');
           void refreshStemMetas();
@@ -424,12 +473,21 @@ export const StemsLibraryPage: React.FC = () => {
         setPreviewCurrentTime(0);
         setPreviewDuration(rec.duration || ver.duration || 0);
         await audio.play();
+        if (seq !== previewSeqRef.current || !isAudioClaimCurrent('stems-library', claimToken)) {
+          audio.pause();
+          setPreviewPlaying(false);
+          return;
+        }
         setPreviewPlaying(true);
       } catch {
-        showToast('试听加载失败，请重试');
-        setPreviewPlaying(false);
+        if (seq === previewSeqRef.current) {
+          showToast('试听加载失败，请重试');
+          setPreviewPlaying(false);
+        }
       } finally {
-        setLoadingVersionKey(null);
+        if (seq === previewSeqRef.current) {
+          setLoadingVersionKey(null);
+        }
       }
     },
     [
@@ -450,12 +508,21 @@ export const StemsLibraryPage: React.FC = () => {
     const audio = audioRef.current;
     if (!audio || !previewTrackId) return;
     if (!audio.paused) {
+      previewSeqRef.current++;
       audio.pause();
       setPreviewPlaying(false);
+      releaseAudioPlayback('stems-library');
     } else {
+      const seq = ++previewSeqRef.current;
+      const claimToken = claimAudioPlayback('stems-library');
       pauseMainPlayer();
       try {
         await audio.play();
+        if (seq !== previewSeqRef.current || !isAudioClaimCurrent('stems-library', claimToken)) {
+          audio.pause();
+          setPreviewPlaying(false);
+          return;
+        }
         setPreviewPlaying(true);
       } catch {
         showToast('无法继续播放试听音轨');

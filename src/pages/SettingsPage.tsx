@@ -17,6 +17,7 @@ import {
   RefreshCw,
   RotateCcw,
   SkipForward,
+  Snowflake,
   Sparkles,
   Trash2,
   Type,
@@ -52,8 +53,14 @@ import {
   TARGET_APP_QUOTA_BYTES,
 } from '../services/storage';
 import {
+  GoldenBellBow,
+  MiniChristmasTree,
+  SantaHatOrnament,
+} from '../components/christmas/ChristmasOrnaments';
+import {
   AnimationIntensity,
   BackupSelectionOptions,
+  ChristmasOrnamentLevel,
   FontPresetId,
   ThemePresetId,
 } from '../types/music';
@@ -177,6 +184,7 @@ export const SettingsPage: React.FC = () => {
   const [inventory, setInventory] = useState<BackupLocalInventory | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>({
+    theme: true,
     visualizer: true,
   });
   const toggleAccordion = useCallback((key: string) => {
@@ -1204,8 +1212,15 @@ export const SettingsPage: React.FC = () => {
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-semibold text-white">主题与配色方案</h2>
               <p className="text-xs text-white/50 truncate mt-0.5">
-                {THEME_OPTIONS.find((t) => t.id === personalization.themePreset)?.name ||
-                  '智能封面流彩'}
+                {personalization.seasonalTheme === 'christmas'
+                  ? `节日专属 · 圣诞主题（${
+                      personalization.christmasOrnamentLevel === 1 ||
+                      personalization.christmasOrnamentLevel === 3
+                        ? personalization.christmasOrnamentLevel
+                        : 2
+                    } 级）`
+                  : THEME_OPTIONS.find((t) => t.id === personalization.themePreset)?.name ||
+                    '智能封面流彩'}
               </p>
             </div>
           </div>
@@ -1219,15 +1234,235 @@ export const SettingsPage: React.FC = () => {
         {openAccordions.theme && (
         <div className="px-5 pb-5 sm:px-6 sm:pb-6 pt-3 space-y-5 border-t border-white/8">
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* Seasonal Exclusive Theme Selector */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-medium text-white flex items-center gap-2">
+                <Snowflake className="w-4 h-4 text-[#e2b66d]" />
+                <span>节日专属主题</span>
+              </h3>
+              <p className="text-xs text-white/55 mt-0.5">
+                当前开放「圣诞主题」，呈现暖木烛光红金氛围与轻柔飘雪微光
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => updatePersonalization({ seasonalTheme: 'christmas' })}
+              className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+                personalization.seasonalTheme === 'christmas'
+                  ? 'bg-[#25100e]/85 border-[#e6b562]/55 shadow-[0_0_26px_rgba(230,181,98,0.16)]'
+                  : 'bg-white/[0.03] border-white/10 hover:bg-white/[0.06]'
+              }`}
+            >
+              <div
+                className="w-full h-11 rounded-xl mb-3 shadow-inner flex items-end justify-between px-3 pb-2"
+                style={{
+                  background:
+                    'linear-gradient(125deg, #1c0b09 0%, #641e25 46%, #b63641 74%, #e6b562 100%)',
+                }}
+              >
+                <span className="text-[11px] font-medium text-[#fbf3e4]/95 tracking-wide">
+                  暖木烛光红金
+                </span>
+                <Snowflake className="w-3.5 h-3.5 text-[#f6dfa8]/92" />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-medium text-white">圣诞主题</p>
+                {personalization.seasonalTheme === 'christmas' && (
+                  <span className="text-xs text-[#f2cf8c] font-medium">已启用</span>
+                )}
+              </div>
+              <p className="text-xs text-white/55 mt-1 leading-relaxed">
+                深胡桃暖木暗底、丝绒冬莓绯红、烛光香槟金与轻柔飘雪，支持随时体验全屏霜窗画境
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => updatePersonalization({ seasonalTheme: 'none' })}
+              className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+                personalization.seasonalTheme !== 'christmas'
+                  ? 'bg-white/[0.12] border-white/30'
+                  : 'bg-white/[0.03] border-white/10 hover:bg-white/[0.06]'
+              }`}
+            >
+              <div
+                className="w-full h-11 rounded-xl mb-3 shadow-inner"
+                style={{
+                  background:
+                    'linear-gradient(135deg, #1b0b18 0%, #441634 45%, #e8437f 100%)',
+                }}
+              />
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-medium text-white">默认主题</p>
+                {personalization.seasonalTheme !== 'christmas' && (
+                  <span className="text-xs text-white/80 font-medium">已启用</span>
+                )}
+              </div>
+              <p className="text-xs text-white/55 mt-1 leading-relaxed">
+                恢复常规播放器视觉风格，使用下方配色方案或随专辑封面流彩
+              </p>
+            </button>
+          </div>
+
+          {personalization.seasonalTheme === 'christmas' && (() => {
+            const currentLevel: ChristmasOrnamentLevel =
+              personalization.christmasOrnamentLevel === 1 ||
+              personalization.christmasOrnamentLevel === 3
+                ? personalization.christmasOrnamentLevel
+                : 2;
+            const levelOptions: Array<{
+              level: ChristmasOrnamentLevel;
+              title: string;
+              badge: string;
+              desc: string;
+              accent: string;
+            }> = [
+              {
+                level: 1,
+                title: '1 级 · 温馨微光',
+                badge: '素雅',
+                desc: '轻柔飘雪、暖金微边、极简顶灯与品牌/封面圣诞帽点缀',
+                accent: 'from-[#331a15]/90 to-[#22110e]/90',
+              },
+              {
+                level: 2,
+                title: '2 级 · 节日雅韵',
+                badge: '推荐',
+                desc: '卡片冬青霜边、弧形彩灯串、星光微雪、铃铛与角落圣诞树',
+                accent: 'from-[#4a1a1f]/90 to-[#26120e]/90',
+              },
+              {
+                level: 3,
+                title: '3 级 · 华丽盛典',
+                badge: '至臻',
+                desc: '全站流金光环卡片、晶莹雪花与流星辉光、鼠标雪尘拖尾、摇曳吊球与丰盈圣诞装饰',
+                accent: 'from-[#6b1f27]/95 via-[#3b1c14]/92 to-[#1f3b29]/90',
+              },
+            ];
+            return (
+              <div className="p-4 rounded-2xl bg-white/[0.035] border border-[#e6b562]/28 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <h4 className="text-sm font-medium text-[#fbf3e4] flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[#e6b562]" />
+                      <span>圣诞装饰与特效等级（1 – 3 级）</span>
+                    </h4>
+                    <p className="text-xs text-white/55 mt-0.5">
+                      等级越高，全站卡片圣诞帽、铃铛、圣诞树与飘雪流星特效越丰盈华丽
+                    </p>
+                  </div>
+                  <span className="text-xs font-medium text-[#f4d392] font-mono-tabular">
+                    当前 {currentLevel} / 3 级
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {levelOptions.map((opt) => {
+                    const active = currentLevel === opt.level;
+                    return (
+                      <button
+                        key={opt.level}
+                        type="button"
+                        onClick={() =>
+                          updatePersonalization({ christmasOrnamentLevel: opt.level })
+                        }
+                        className={`relative p-3.5 rounded-2xl border text-left transition-all cursor-pointer bg-gradient-to-br ${opt.accent} ${
+                          active
+                            ? 'border-[#f4cf84]/75 shadow-[0_0_24px_rgba(230,181,98,0.28)] ring-1 ring-[#f4cf84]/35'
+                            : 'border-white/12 opacity-80 hover:opacity-100 hover:border-[#e6b562]/40'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <div className="flex items-center gap-1.5 h-8">
+                            <SantaHatOrnament className="w-7 h-auto" />
+                            {opt.level >= 2 && <GoldenBellBow className="w-7 h-auto" />}
+                            {opt.level === 3 && (
+                              <MiniChristmasTree twinkle={false} className="w-6 h-auto" />
+                            )}
+                          </div>
+                          <span
+                            className={`text-[10px] font-medium px-1.5 py-0.5 rounded-md ${
+                              active
+                                ? 'bg-[#e6b562]/25 text-[#ffe6a8]'
+                                : 'bg-white/10 text-white/65'
+                            }`}
+                          >
+                            {active ? '已选' : opt.badge}
+                          </span>
+                        </div>
+                        <p className="text-sm font-medium text-[#fbf3e4]">{opt.title}</p>
+                        <p className="text-[11px] text-white/60 mt-1 leading-relaxed">
+                          {opt.desc}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-white/[0.04] border border-white/10">
+            <label className="flex items-start sm:items-center justify-between sm:justify-start gap-3 cursor-pointer flex-1 min-w-0">
+              <input
+                type="checkbox"
+                checked={Boolean(personalization.christmasIntroEnabled)}
+                onChange={(e) =>
+                  updatePersonalization({ christmasIntroEnabled: e.target.checked })
+                }
+                className="accent-[#e6b562] w-4 h-4 shrink-0 mt-0.5 sm:mt-0"
+              />
+              <div className="min-w-0">
+                <span className="text-sm font-medium text-white block">
+                  打开网页时自动展示霜窗擦拭开场（默认关闭）
+                </span>
+                <span className="text-xs text-white/55 block mt-0.5">
+                  擦拭毛玻璃达 80% 自动散尽，纯净展示 2 秒后从右上向左下粒子消散进入播放器
+                </span>
+              </div>
+            </label>
+
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent('lumina:replay-christmas-intro'))
+              }
+              className="shrink-0 px-4 py-2 rounded-xl text-xs font-medium text-[#201106] flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-transform hover:scale-[1.02] active:scale-[0.98]"
+              style={{
+                background: 'linear-gradient(135deg, #f6dfa8 0%, #e6b562 100%)',
+              }}
+            >
+              <Snowflake className="w-3.5 h-3.5 shrink-0" />
+              <span>立即体验霜窗画境</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-white/8 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-white/60">
+              基础配色方案{personalization.seasonalTheme === 'christmas' ? '（切换回默认主题后生效）' : ''}
+            </p>
+          </div>
+        <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 transition-opacity ${
+          personalization.seasonalTheme === 'christmas' ? 'opacity-55' : 'opacity-100'
+        }`}>
           {THEME_OPTIONS.map((t) => {
-            const active = personalization.themePreset === t.id;
+            const active =
+              personalization.seasonalTheme !== 'christmas' &&
+              personalization.themePreset === t.id;
             return (
               <button
                 key={t.id}
                 type="button"
                 onClick={() =>
                   updatePersonalization({
+                    seasonalTheme: 'none',
                     themePreset: t.id,
                     followCoverColor: t.id === 'adaptive',
                   })
@@ -1264,12 +1499,13 @@ export const SettingsPage: React.FC = () => {
             onChange={(e) =>
               updatePersonalization({
                 followCoverColor: e.target.checked,
-                ...(e.target.checked ? { themePreset: 'adaptive' } : {}),
+                ...(e.target.checked ? { themePreset: 'adaptive', seasonalTheme: 'none' } : {}),
               })
             }
             className="accent-rose-500 w-4 h-4 shrink-0"
           />
         </label>
+        </div>
         </div>
         )}
       </section>

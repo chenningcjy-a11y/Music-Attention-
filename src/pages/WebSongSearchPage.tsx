@@ -20,6 +20,12 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import {
+  claimAudioPlayback,
+  isAudioClaimCurrent,
+  registerAudioSource,
+  releaseAudioPlayback,
+} from '../audio/playbackArbiter';
 import { useAi } from '../context/AiContext';
 import { useMusic } from '../context/MusicContext';
 import {
@@ -178,6 +184,7 @@ export const WebSongSearchPage: React.FC = () => {
 
   // Inline preview audio state
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewSeqRef = useRef<number>(0);
   const [previewItem, setPreviewItem] = useState<TaggedWebSongResult | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   const [previewPlaying, setPreviewPlaying] = useState(false);
@@ -477,14 +484,28 @@ export const WebSongSearchPage: React.FC = () => {
     }
   }, [webSearchSeedQuery, runSingleSearch]);
 
+  // Register with global playback arbiter so main player or any other preview stops this immediately
+  useEffect(() => {
+    return registerAudioSource('web-search', () => {
+      previewSeqRef.current++;
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+      }
+      setPreviewLoadingId(null);
+      setPreviewPlaying(false);
+    });
+  }, []);
+
   // Cleanup preview audio on unmount
   useEffect(() => {
     return () => {
+      previewSeqRef.current++;
       if (previewAudioRef.current) {
         previewAudioRef.current.pause();
         previewAudioRef.current.removeAttribute('src');
         previewAudioRef.current.load();
       }
+      releaseAudioPlayback('web-search');
     };
   }, []);
 
@@ -853,17 +874,33 @@ export const WebSongSearchPage: React.FC = () => {
 
     if (previewItem?.id === item.id) {
       if (previewPlaying) {
+        previewSeqRef.current++;
         audio.pause();
+        releaseAudioPlayback('web-search');
       } else {
+        const seq = ++previewSeqRef.current;
+        const claimToken = claimAudioPlayback('web-search');
         pauseMainPlayer();
         await audio.play().catch(() => {});
+        if (seq !== previewSeqRef.current || !isAudioClaimCurrent('web-search', claimToken)) {
+          audio.pause();
+          setPreviewPlaying(false);
+        }
       }
       return;
     }
 
+    const seq = ++previewSeqRef.current;
+    const claimToken = claimAudioPlayback('web-search');
+    pauseMainPlayer();
+    audio.pause();
+    setPreviewPlaying(false);
     setPreviewLoadingId(item.id);
     try {
       const resolved = await ensureResolved(item);
+      if (seq !== previewSeqRef.current || !isAudioClaimCurrent('web-search', claimToken)) {
+        return;
+      }
       if (!resolved.ok || !resolved.audioUrl) {
         showToast(resolved.error || '该音源暂不支持试听，请切换其他结果');
         return;
@@ -875,11 +912,19 @@ export const WebSongSearchPage: React.FC = () => {
       audio.src = buildDownloadProxyUrl(item, 'inline');
       audio.load();
       await audio.play();
+      if (seq !== previewSeqRef.current || !isAudioClaimCurrent('web-search', claimToken)) {
+        audio.pause();
+        setPreviewPlaying(false);
+      }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '试听加载失败，请尝试其他版本');
-      setPreviewPlaying(false);
+      if (seq === previewSeqRef.current) {
+        showToast(err instanceof Error ? err.message : '试听加载失败，请尝试其他版本');
+        setPreviewPlaying(false);
+      }
     } finally {
-      setPreviewLoadingId(null);
+      if (seq === previewSeqRef.current) {
+        setPreviewLoadingId(null);
+      }
     }
   };
 
@@ -1346,12 +1391,14 @@ export const WebSongSearchPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                previewSeqRef.current++;
                 if (previewAudioRef.current) {
                   previewAudioRef.current.pause();
                   previewAudioRef.current.removeAttribute('src');
                 }
                 setPreviewItem(null);
                 setPreviewPlaying(false);
+                releaseAudioPlayback('web-search');
               }}
               aria-label="关闭试听"
               className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/10 cursor-pointer"

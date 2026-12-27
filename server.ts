@@ -18,10 +18,10 @@ import {
   resolveWebSongAudio,
   sanitizeDownloadFilename,
   searchSongsAcrossWeb,
-  WebMusicSourceId,
+  type WebMusicSourceId,
 } from './server/musicWebSearch.ts';
 import {
-  AiMatchQueryGroupInput,
+  type AiMatchQueryGroupInput,
   matchBestSongsWithAi,
 } from './server/musicAiMatch.ts';
 import { searchLyricsAcrossSources } from './server/lyricsSearch.ts';
@@ -1243,13 +1243,13 @@ Guidelines for poetic beauty:
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
-    const disableHmr = process.env.DISABLE_HMR === 'true';
+    const disableHmr = process.env.DISABLE_HMR !== 'false';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
         allowedHosts: true,
         hmr: !disableHmr,
-        ws: { server: httpServer },
+        ...(disableHmr ? {} : { ws: { server: httpServer } }),
       },
       appType: 'spa',
     });

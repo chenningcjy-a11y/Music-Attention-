@@ -8,6 +8,12 @@ import React, {
   useState,
 } from 'react';
 import { audioEngine } from '../audio/AudioEngine';
+import {
+  claimAudioPlayback,
+  isAudioClaimCurrent,
+  registerAudioSource,
+  releaseAudioPlayback,
+} from '../audio/playbackArbiter';
 import { parseAudioFileToTrack } from '../services/audioMetadata';
 import {
   activateStemVersion as activateStemVersionInDb,
@@ -167,6 +173,13 @@ const THEME_PALETTES: Record<string, TrackColorPalette> = {
     deep: '#051916',
     rgbPrimary: [16, 185, 129],
     rgbSecondary: [6, 182, 212],
+  },
+  christmas: {
+    primary: '#c83b46',
+    secondary: '#e6b562',
+    deep: '#160a08',
+    rgbPrimary: [200, 59, 70],
+    rgbSecondary: [230, 181, 98],
   },
 };
 
@@ -577,6 +590,9 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const activePalette = useMemo<TrackColorPalette>(() => {
+    if (personalization.seasonalTheme === 'christmas') {
+      return THEME_PALETTES.christmas;
+    }
     if (personalization.themePreset !== 'adaptive') {
       return THEME_PALETTES[personalization.themePreset] || DEFAULT_PALETTE;
     }
@@ -586,13 +602,22 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
     return DEFAULT_PALETTE;
   }, [personalization, currentTrack]);
 
-  // Keep CSS variables updated with active palette
+  // Keep CSS variables & seasonal theme attribute updated with active palette
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty('--lumina-accent', activePalette.primary);
     root.style.setProperty('--lumina-secondary', activePalette.secondary);
     root.style.setProperty('--lumina-bg-deep', activePalette.deep);
-  }, [activePalette]);
+    if (personalization.seasonalTheme === 'christmas') {
+      const rawLevel = personalization.christmasOrnamentLevel;
+      const level = rawLevel === 1 || rawLevel === 3 ? rawLevel : 2;
+      root.setAttribute('data-seasonal-theme', 'christmas');
+      root.setAttribute('data-xmas-level', String(level));
+    } else {
+      root.removeAttribute('data-seasonal-theme');
+      root.removeAttribute('data-xmas-level');
+    }
+  }, [activePalette, personalization.seasonalTheme, personalization.christmasOrnamentLevel]);
 
   // Refs for latest state inside audio event listeners
   const stateRef = useRef({
@@ -801,9 +826,19 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       if (autoplay && !options?.suppressAutoplay) {
+        const claimToken = claimAudioPlayback('main-player');
         try {
+          if (!isAudioClaimCurrent('main-player', claimToken) || loadSeqRef.current !== seq) {
+            return;
+          }
+          audioEngine.setTheaterMixGains(1, 0, 0.01);
           await audioEngine.play();
-          setIsPlaying(true);
+          if (isAudioClaimCurrent('main-player', claimToken) && loadSeqRef.current === seq) {
+            setIsPlaying(true);
+          } else {
+            audioEngine.pause();
+            setIsPlaying(false);
+          }
         } catch (err) {
           console.warn('Autoplay blocked until gesture:', err);
           setIsPlaying(false);
@@ -821,6 +856,9 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
     ) => {
       const target = stateRef.current.tracks.find((t) => t.id === id);
       if (!target) return;
+
+      // Immediately stop any other active audio source (stem previews, task previews, web search preview)
+      const claimToken = claimAudioPlayback('main-player');
 
       // Unlock AudioContext + HTMLAudioElement synchronously inside user gesture BEFORE async IndexedDB reads
       audioEngine.unlockInUserGesture();
@@ -867,6 +905,9 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
 
       mvSyncedForTrackRef.current = id;
       const chosenMv = await syncTrackMvsForTrack(id);
+      if (!isAudioClaimCurrent('main-player', claimToken)) {
+        return;
+      }
       const shouldStartIntro = Boolean(
         mvPrefsRef.current.mvBackgroundEnabled &&
           !mvPrefsRef.current.mvSkipIntro &&
@@ -888,11 +929,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
 
         if (loadedTrackIdRef.current !== id || !audioEngine.element.src) {
           await loadBlobIntoEngine(target, false, { suppressAutoplay: true });
+          if (!isAudioClaimCurrent('main-player', claimToken)) return;
         } else {
           audioEngine.seek(0);
           setCurrentTime(0);
         }
         audioEngine.primeForDelayedPlayback().catch(() => {});
+        if (!isAudioClaimCurrent('main-player', claimToken)) return;
         mvPhaseRef.current = 'intro';
         mvPhaseTimeRef.current = 0;
         setMvPhase('intro');
@@ -914,7 +957,12 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
         setCurrentTime(0);
         try {
           await audioEngine.play();
-          setIsPlaying(true);
+          if (isAudioClaimCurrent('main-player', claimToken)) {
+            setIsPlaying(true);
+          } else {
+            audioEngine.pause();
+            setIsPlaying(false);
+          }
         } catch (err) {
           console.warn('Track playback failed:', err);
           setIsPlaying(false);
@@ -1079,10 +1127,14 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
     if (mvPhaseRef.current !== 'normal') {
       const nextPlaying = !isPlayingRef.current;
       if (nextPlaying) {
+        claimAudioPlayback('main-player');
         audioEngine.resumeContext().catch(() => {});
+        audioEngine.setTheaterMixGains(0, 1, 0.015);
         if (!el.src) {
           audioEngine.unlockInUserGesture();
         }
+      } else {
+        releaseAudioPlayback('main-player');
       }
       setIsPlaying(nextPlaying);
       return;
@@ -1100,6 +1152,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
       activeMvRef.current?.timeline.introEnabled &&
       (activeMvRef.current.timeline.introEndSec || 0) > 0.5
     ) {
+      const claimToken = claimAudioPlayback('main-player');
       audioEngine.resumeContext().catch(() => {});
       audioEngine.setTheaterMixGains(0, 1, 0.005);
       allowIntroTailCrossfadeRef.current = true;
@@ -1110,8 +1163,10 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
       if (loadedTrackIdRef.current !== currentTrack.id || !el.src) {
         audioEngine.unlockInUserGesture();
         await loadBlobIntoEngine(currentTrack, false, { suppressAutoplay: true });
+        if (!isAudioClaimCurrent('main-player', claimToken)) return;
       }
       audioEngine.primeForDelayedPlayback().catch(() => {});
+      if (!isAudioClaimCurrent('main-player', claimToken)) return;
       mvPhaseRef.current = 'intro';
       mvPhaseTimeRef.current = 0;
       setMvPhase('intro');
@@ -1121,6 +1176,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     if (wantsPlay) {
+      const claimToken = claimAudioPlayback('main-player');
       normalEnteredAtPerfRef.current = performance.now();
       audioEngine.resumeContext().catch(() => {});
       if (loadedTrackIdRef.current !== currentTrack.id || !el.src) {
@@ -1128,15 +1184,22 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
         await loadBlobIntoEngine(currentTrack, true);
       } else {
         try {
+          audioEngine.setTheaterMixGains(1, 0, 0.015);
           setIsPlaying(true);
           await audioEngine.play();
+          if (!isAudioClaimCurrent('main-player', claimToken)) {
+            audioEngine.pause();
+            setIsPlaying(false);
+          }
         } catch (err) {
           console.warn('Playback toggle failed:', err);
           setIsPlaying(false);
         }
       }
     } else {
+      loadSeqRef.current++;
       audioEngine.pause();
+      releaseAudioPlayback('main-player');
       setIsPlaying(false);
     }
   }, [currentTrack, tracks, playTrackById, loadBlobIntoEngine, showToast]);
@@ -1162,9 +1225,22 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
       ]);
       if (cancelled) return;
 
-      audioSettingsRef.current = loadedAudio;
-      setAudioSettings(loadedAudio);
-      audioEngine.applySettings(loadedAudio);
+      const safeAudio =
+        loadedAudio.stemModeActive &&
+        loadedAudio.vocalMuted &&
+        loadedAudio.instrumentalMuted
+          ? {
+              ...loadedAudio,
+              vocalMuted: false,
+              instrumentalMuted: false,
+            }
+          : loadedAudio;
+      if (safeAudio !== loadedAudio) {
+        saveAudioSettings(safeAudio).catch(() => {});
+      }
+      audioSettingsRef.current = safeAudio;
+      setAudioSettings(safeAudio);
+      audioEngine.applySettings(safeAudio);
       setMusicLabSettings(loadedLab);
       audioEngine.applyMusicLabSettings(loadedLab);
       setSavedAudioPresets(loadedPresets);
@@ -1187,11 +1263,23 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
       ) {
         savePersonalization(mergedPers).catch(() => {});
       }
-      setVolumeState(loadedPrefs.volume);
-      setMuted(loadedPrefs.muted);
+      const safeVolume =
+        loadedPrefs.volume <= 0 || (loadedPrefs.muted && loadedPrefs.volume < 0.2)
+          ? 0.85
+          : loadedPrefs.volume;
+      const safeMuted = false;
+      setVolumeState(safeVolume);
+      setMuted(safeMuted);
       setShuffle(loadedPrefs.shuffle);
       setRepeat(loadedPrefs.repeat);
-      audioEngine.setVolume(loadedPrefs.volume, loadedPrefs.muted);
+      audioEngine.setVolume(safeVolume, safeMuted);
+      if (loadedPrefs.muted || loadedPrefs.volume !== safeVolume) {
+        savePlaybackPrefs({
+          ...loadedPrefs,
+          volume: safeVolume,
+          muted: safeMuted,
+        }).catch(() => {});
+      }
 
       let existingTracks = await getAllTracks();
       const seeded = await hasInitializedDemo();
@@ -2741,10 +2829,20 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const pauseMainPlayer = useCallback(() => {
-    if (!audioEngine.element.paused) {
-      audioEngine.pause();
-    }
+    // Cancel any in-flight track load so it cannot auto-play after a preview takes over
+    loadSeqRef.current++;
+    pendingAutoplayUnlockRef.current = false;
+    theaterTransitionInFlightRef.current = false;
+    audioEngine.pause();
+    audioEngine.setTheaterMixGains(0, 0, 0.005);
+    setIsPlaying(false);
   }, []);
+
+  useEffect(() => {
+    return registerAudioSource('main-player', () => {
+      pauseMainPlayer();
+    });
+  }, [pauseMainPlayer]);
 
   const reloadAllLibraryData = useCallback(async () => {
     const [
@@ -2791,11 +2889,22 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
       mvSkipOutro: loadedPers.mvSkipOutro,
     });
     setPersonalization(loadedPers);
-    setVolumeState(loadedPrefs.volume);
-    setMuted(loadedPrefs.muted);
+    const restoredVolume =
+      loadedPrefs.volume <= 0 || (loadedPrefs.muted && loadedPrefs.volume < 0.2)
+        ? 0.85
+        : loadedPrefs.volume;
+    setVolumeState(restoredVolume);
+    setMuted(false);
     setShuffle(loadedPrefs.shuffle);
     setRepeat(loadedPrefs.repeat);
-    audioEngine.setVolume(loadedPrefs.volume, loadedPrefs.muted);
+    audioEngine.setVolume(restoredVolume, false);
+    if (loadedPrefs.muted || loadedPrefs.volume !== restoredVolume) {
+      savePlaybackPrefs({
+        ...loadedPrefs,
+        volume: restoredVolume,
+        muted: false,
+      }).catch(() => {});
+    }
 
     const metaMap: Record<string, TrackStemsMeta> = {};
     for (const m of allMetas) {
