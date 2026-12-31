@@ -17,6 +17,7 @@ export default defineConfig(() => {
     server: {
       // Disable Vite HMR WebSocket in cloud preview container to prevent connection failures and white screens
       hmr: false,
+      ws: false as const,
       watch: null,
     },
   };

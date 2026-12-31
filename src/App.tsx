@@ -32,6 +32,7 @@ import { ChristmasWipeIntro } from './components/christmas/ChristmasWipeIntro';
 import type { ChristmasOrnamentLevel } from './types/music';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { QueueDrawer } from './components/QueueDrawer';
+import { EmptyLibraryImportModal } from './components/settings/EmptyLibraryImportModal';
 import { DynamicBackground } from './components/visualizers/DynamicBackground';
 import { MvStageLayer } from './components/visualizers/MvStageLayer';
 import { LiquidGlassButton } from './components/ui/LiquidGlassButton';
@@ -45,8 +46,13 @@ import { AiTasksPage } from './pages/AiTasksPage';
 import { AudioDspPage } from './pages/AudioDspPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { LyricsPage } from './pages/LyricsPage';
+import {
+  LiveRecordSessionConfig,
+  LiveRecordStage,
+} from './components/export/LiveRecordStage';
 import { MvPage } from './pages/MvPage';
 import { MvStandalonePage } from './pages/MvStandalonePage';
+import { RecordStandalonePage } from './pages/RecordStandalonePage';
 import { MusicLabPage } from './pages/MusicLabPage';
 import { PlayerPage } from './pages/PlayerPage';
 import { PlaylistsPage } from './pages/PlaylistsPage';
@@ -126,6 +132,8 @@ const LuminaShell: React.FC = () => {
   const {
     activePage,
     setActivePage,
+    tracks,
+    isLibraryLoaded,
     currentTrack,
     isPlaying,
     togglePlayPause,
@@ -143,8 +151,9 @@ const LuminaShell: React.FC = () => {
     muted,
     volume,
     stemMetas,
+    pauseMainPlayer,
   } = useMusic();
-  const { runningCount, queuedCount } = useTaskCenter();
+  const { runningCount, queuedCount, reloadTasksFromStorage } = useTaskCenter();
   const activeTaskCount = runningCount + queuedCount;
   const stemTrackCount = useMemo(() => Object.keys(stemMetas).length, [stemMetas]);
   const mainScrollRef = useRef<HTMLElement | null>(null);
@@ -163,6 +172,26 @@ const LuminaShell: React.FC = () => {
       personalization.christmasIntroEnabled === true
     );
   });
+  const [dismissedEmptyImport, setDismissedEmptyImport] = useState<boolean>(false);
+  const [liveRecordConfig, setLiveRecordConfig] =
+    useState<LiveRecordSessionConfig | null>(null);
+
+  useEffect(() => {
+    const onOpenLiveRecord = (ev: Event) => {
+      const detail = (ev as CustomEvent<LiveRecordSessionConfig>).detail;
+      if (!detail || !detail.track) return;
+      pauseMainPlayer();
+      setLiveRecordConfig(detail);
+    };
+    window.addEventListener('lumina:open-live-record', onOpenLiveRecord);
+    return () => window.removeEventListener('lumina:open-live-record', onOpenLiveRecord);
+  }, [pauseMainPlayer]);
+
+  useEffect(() => {
+    if (tracks.length > 0 && dismissedEmptyImport) {
+      setDismissedEmptyImport(false);
+    }
+  }, [tracks.length, dismissedEmptyImport]);
 
   useEffect(() => {
     const onReplayIntro = () => {
@@ -644,9 +673,16 @@ const LuminaShell: React.FC = () => {
 
       {/* Non-intrusive Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-4 right-4 z-50 max-w-sm px-4 py-2.5 rounded-2xl bg-[#1f0914]/92 backdrop-blur-xl border border-white/15 text-xs text-white shadow-2xl pointer-events-none">
+        <div className="fixed top-4 right-4 z-[90] max-w-sm px-4 py-2.5 rounded-2xl bg-[#1f0914]/92 backdrop-blur-xl border border-white/15 text-xs text-white shadow-2xl pointer-events-none">
           {toastMessage}
         </div>
+      )}
+
+      {/* Empty Library Import Data Prompt */}
+      {isLibraryLoaded && tracks.length === 0 && !dismissedEmptyImport && (
+        <EmptyLibraryImportModal
+          onDismiss={() => setDismissedEmptyImport(true)}
+        />
       )}
 
       {/* Fullscreen Frosted-Glass Wipe Christmas Opening Experience with Diagonal Particle Dissolve */}
@@ -656,14 +692,34 @@ const LuminaShell: React.FC = () => {
           reducedMotion={Boolean(personalization.reducedMotion)}
         />
       )}
+
+      {/* In-app Dedicated Live Screen-Recording Playback Stage */}
+      {liveRecordConfig && (
+        <LiveRecordStage
+          config={liveRecordConfig}
+          personalization={personalization}
+          palette={liveRecordConfig.track.palette || activePalette}
+          onClose={() => setLiveRecordConfig(null)}
+          onSavedToTasks={() => void reloadTasksFromStorage()}
+        />
+      )}
     </div>
   );
 };
 
 export default function App() {
-  const isMvStandalone =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('mvTheater') === '1';
+  const searchParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const isMvStandalone = searchParams?.get('mvTheater') === '1';
+  const isRecordStandalone = searchParams?.get('recordStage') === '1';
+
+  if (isRecordStandalone) {
+    return (
+      <ErrorBoundary>
+        <RecordStandalonePage />
+      </ErrorBoundary>
+    );
+  }
 
   if (isMvStandalone) {
     return (

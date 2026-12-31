@@ -32,7 +32,6 @@ import {
   getMvRecordById,
   getTrackMvs,
   getTrackStems,
-  hasInitializedDemo,
   loadActiveAudioPresetId,
   loadAudioSettings,
   loadMusicLabSettings,
@@ -219,6 +218,7 @@ interface MusicContextValue {
   activePage: NavPage;
   setActivePage: (p: NavPage) => void;
   tracks: TrackMetadata[];
+  isLibraryLoaded: boolean;
   playlists: Playlist[];
   queueIds: string[];
   currentTrack: TrackMetadata | null;
@@ -364,6 +364,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
   const [activePage, setActivePage] = useState<NavPage>('player');
   const [webSearchSeedQuery, setWebSearchSeedQuery] = useState<string>('');
   const [tracks, setTracks] = useState<TrackMetadata[]>([]);
+  const [isLibraryLoaded, setIsLibraryLoaded] = useState<boolean>(false);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [queueIds, setQueueIds] = useState<string[]>([]);
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
@@ -1282,18 +1283,36 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       let existingTracks = await getAllTracks();
-      const seeded = await hasInitializedDemo();
-
-      if (existingTracks.length === 0 && !seeded) {
-        try {
-          const demos = await generateDemoTracks();
-          for (const d of demos) {
-            await saveTrackWithBlob(d.track, d.blob);
+      const DEMO_PURGE_KEY = 'lumina_default_demos_purged_v1';
+      let demoPurged = false;
+      try {
+        demoPurged = window.localStorage.getItem(DEMO_PURGE_KEY) === '1';
+      } catch {
+        // ignore storage errors
+      }
+      if (!demoPurged) {
+        const legacyDemoIds = new Set([
+          'demo-crimson-reverie',
+          'demo-velvet-horizon',
+        ]);
+        const legacyDemos = existingTracks.filter(
+          (t) => t.isDemo || legacyDemoIds.has(t.id)
+        );
+        if (legacyDemos.length > 0) {
+          for (const demo of legacyDemos) {
+            try {
+              await deleteTrackById(demo.id);
+            } catch {
+              // ignore individual delete errors
+            }
           }
-          await markDemoInitialized();
           existingTracks = await getAllTracks();
-        } catch (err) {
-          console.warn('Demo seed skipped:', err);
+        }
+        await markDemoInitialized().catch(() => {});
+        try {
+          window.localStorage.setItem(DEMO_PURGE_KEY, '1');
+        } catch {
+          // ignore storage errors
         }
       }
 
@@ -1368,8 +1387,16 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         await loadBlobIntoEngine(preferred, false);
       }
+      if (!cancelled) {
+        setIsLibraryLoaded(true);
+      }
     }
-    init();
+    init().catch((err) => {
+      console.warn('Library init error:', err);
+      if (!cancelled) {
+        setIsLibraryLoaded(true);
+      }
+    });
     return () => {
       cancelled = true;
     };
@@ -4099,6 +4126,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
       activePage,
       setActivePage,
       tracks,
+      isLibraryLoaded,
       playlists,
       queueIds,
       currentTrack,
@@ -4204,6 +4232,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({
     [
       activePage,
       tracks,
+      isLibraryLoaded,
       playlists,
       queueIds,
       currentTrack,

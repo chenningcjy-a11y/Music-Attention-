@@ -135,6 +135,8 @@ export interface MvExportTaskConfig {
   animationIntensity: AnimationIntensity;
   mvUiFadeInSec?: number;
   mvUiFadeOutSec?: number;
+  exportFormat?: 'transparent-webm' | 'mp4-black' | 'mp4-green' | 'legacy-stage';
+  preserveTimelineGaps?: boolean;
 }
 
 export interface MvExportAlignmentVerification {
@@ -170,6 +172,10 @@ export interface MvExportResultMeta {
   manifestPaths?: Array<{ path: string; sizeText: string }>;
   savedToLocalFolderName?: string;
   alignmentVerification?: MvExportAlignmentVerification;
+  hasAlpha?: boolean;
+  backgroundMode?: 'transparent' | 'black' | 'green';
+  gapCount?: number;
+  totalGapSec?: number;
   cacheDeletedAt?: number;
   createdAt: number;
 }
@@ -321,6 +327,7 @@ export interface AiTaskRecord {
   currentChunk?: number;
   totalChunks?: number;
   estimatedRemainingSec?: number | null;
+  renderSpeedFps?: number | null;
   stageLogs?: AiTaskStageLog[];
 
   // Result & error tracking

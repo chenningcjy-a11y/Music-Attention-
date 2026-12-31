@@ -587,6 +587,13 @@ export const AiTasksPage: React.FC = () => {
                       {task.stepLabel ? ` · 分段 ${task.stepLabel}` : ''}
                     </span>
                     <div className="flex items-center gap-3 shrink-0 font-mono-tabular text-white/80">
+                      {task.renderSpeedFps != null &&
+                        task.renderSpeedFps > 0 &&
+                        task.status === 'running' && (
+                          <span className="text-sky-200/90">
+                            {task.renderSpeedFps} 帧/秒
+                          </span>
+                        )}
                       {task.estimatedRemainingSec != null &&
                         task.estimatedRemainingSec > 0 &&
                         task.status === 'running' && (

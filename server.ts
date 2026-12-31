@@ -1249,10 +1249,28 @@ Guidelines for poetic beauty:
         middlewareMode: true,
         allowedHosts: true,
         hmr: !disableHmr,
-        ...(disableHmr ? {} : { ws: { server: httpServer } }),
+        ws: disableHmr ? false : { server: httpServer },
       },
       appType: 'spa',
     });
+    if (disableHmr) {
+      // Vite 8's /@vite/client still calls transport.connect() unconditionally even with hmr/ws disabled.
+      // Neutralize that single call so cloud previews don't spam WebSocket close errors or unhandled rejections.
+      app.get('/@vite/client', async (_req, res, next) => {
+        try {
+          const transformed = await vite.transformRequest('/@vite/client');
+          if (!transformed) return next();
+          const code = transformed.code.replace(
+            /transport\.connect\(createHMRHandler\(handleMessage\)\);?/,
+            '/* HMR WebSocket disabled */ void 0;'
+          );
+          res.status(200).type('application/javascript').setHeader('Cache-Control', 'no-cache');
+          res.send(code);
+        } catch (err) {
+          next(err);
+        }
+      });
+    }
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');

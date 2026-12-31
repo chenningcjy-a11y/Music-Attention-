@@ -39,6 +39,11 @@ import {
   verifyMvExportCheckpoint,
 } from '../services/stageVideoRenderer';
 import {
+  startPhotosCompatibleMp4Render,
+  startTransparentOverlayRender,
+  TransparentOverlayRenderController,
+} from '../services/transparentOverlayRenderer';
+import {
   clearAiTasks,
   clearMvExportCheckpoint,
   deleteAiTaskById,
@@ -223,6 +228,7 @@ interface TaskRunnerHandle {
   abortController?: AbortController;
   worker?: Worker;
   mvController?: StageRenderController;
+  transparentController?: TransparentOverlayRenderController;
   paused?: boolean;
   cancelled?: boolean;
 }
@@ -1579,7 +1585,304 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
         let latestPercent = 0;
         let hasCheckpointSaved = false;
 
+        const isMp4Black = config.exportFormat === 'mp4-black';
+        const isMp4Green = config.exportFormat === 'mp4-green';
+        const isPhotosMp4 = isMp4Black || isMp4Green;
+        const isOverlayExport =
+          isPhotosMp4 ||
+          config.exportFormat === 'transparent-webm' ||
+          (!config.exportFormat && !config.includeMvInVideo);
+        const overlayLabel = isMp4Green
+          ? '相册版 MP4（绿幕）'
+          : isMp4Black
+          ? '相册版 MP4（黑底）'
+          : '透明 WebM';
+
         try {
+          if (isOverlayExport) {
+            updateTask(
+              taskId,
+              {
+                status: 'running',
+                errorMessage: undefined,
+                hasResumableCheckpoint: false,
+                stageLabel: isPhotosMp4
+                  ? `正在加载原曲音频并初始化${overlayLabel}画布…`
+                  : '正在加载原曲音频并初始化透明 VP9 画布…',
+              },
+              isPhotosMp4 ? `开始${overlayLabel}导出` : '开始透明 WebM 叠加层导出'
+            );
+
+            const audioBlob = await getAudioBlob(track.id);
+            if (!audioBlob) {
+              throw new Error('本地曲库中未找到该曲目的音频数据，无法导出。');
+            }
+
+            let gapMetaRecord: TrackMvRecord | null = mvRecordInput || null;
+            if (config.preserveTimelineGaps && !gapMetaRecord?.timeline) {
+              const mvs = await getTrackMvs(track.id);
+              gapMetaRecord =
+                (config.mvId ? mvs.find((m) => m.id === config.mvId) : null) ||
+                mvs.find((m) => m.isActive && m.timeline) ||
+                mvs.find((m) => m.timeline) ||
+                null;
+            }
+
+            if (runnerHandle.cancelled) {
+              finishTask(taskId, 'cancelled', {
+                stageLabel: '已取消导出',
+                errorMessage: '用户手动取消导出',
+                hasResumableCheckpoint: false,
+              });
+              return;
+            }
+
+            let lastUiCommitPerf = -1000;
+            let lastUiPct = -1;
+            const renderWallStartPerf = performance.now();
+
+            const overlayRendererFn = isPhotosMp4
+              ? startPhotosCompatibleMp4Render
+              : startTransparentOverlayRender;
+            const ctrl = overlayRendererFn({
+              track,
+              audioBlob,
+              mvRecord: config.preserveTimelineGaps ? gapMetaRecord : null,
+              preserveTimelineGaps: Boolean(config.preserveTimelineGaps),
+              includeIntroGap: config.includeMvIntro,
+              includeMidBreakGaps: config.includeMvMidBreaks,
+              includeOutroGap: config.includeMvOutro,
+              showBilingual: config.showBilingual,
+              showWordSync: config.showWordSync,
+              fontPreset: (config.fontPreset as FontPresetId | undefined) || 'modern',
+              animationIntensity: config.animationIntensity as AnimationIntensity,
+              quality: config.quality as StageVideoQuality,
+              fps: config.fps,
+              backgroundMode: isMp4Green ? 'green' : isMp4Black ? 'black' : 'transparent',
+              startOffsetSec:
+                config.durationMode === 'custom' ? config.startOffsetSec : 0,
+              clipDurationSec:
+                config.durationMode === 'custom' ? config.clipDurationSec : null,
+              onProgress: (info) => {
+                const roundedPct = Math.max(0, Math.min(99, Math.round(info.percent)));
+                latestPercent = roundedPct;
+                const nowP = performance.now();
+                if (
+                  (roundedPct !== lastUiPct &&
+                    (nowP - lastUiCommitPerf >= 250 || roundedPct >= 99)) ||
+                  (nowP - lastUiCommitPerf >= 650 && info.fps != null)
+                ) {
+                  lastUiCommitPerf = nowP;
+                  lastUiPct = roundedPct;
+                  let etaSec: number | null = null;
+                  const elapsedWall = (nowP - renderWallStartPerf) / 1000;
+                  if (elapsedWall > 2 && roundedPct >= 2 && roundedPct < 98) {
+                    etaSec = Math.max(
+                      1,
+                      Math.round((elapsedWall * (98 - roundedPct)) / roundedPct)
+                    );
+                  }
+                  const liveFps =
+                    info.fps != null && Number.isFinite(info.fps) && info.fps > 0
+                      ? Math.round(info.fps)
+                      : null;
+                  updateTask(taskId, {
+                    status: 'running',
+                    progress: roundedPct,
+                    stageLabel: info.phaseLabel,
+                    engineLabel: info.engineLabel,
+                    hasResumableCheckpoint: false,
+                    estimatedRemainingSec: etaSec,
+                    renderSpeedFps: liveFps,
+                  });
+                }
+              },
+            });
+
+            runnerHandle.transparentController = ctrl;
+            if (runnerHandle.cancelled) {
+              ctrl.cancel();
+            }
+
+            const result = await ctrl.promise;
+            runnerHandle.transparentController = undefined;
+
+            if (runnerHandle.cancelled) {
+              finishTask(taskId, 'cancelled', {
+                stageLabel: '已取消导出',
+                errorMessage: '用户手动取消导出',
+                hasResumableCheckpoint: false,
+              });
+              return;
+            }
+
+            const folderName = sanitizeFileName(
+              `${track.title} - ${track.artist}`,
+              'LuminaTrack'
+            );
+            const audioExt =
+              (track.format || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp3';
+            const safeTitle = sanitizeFileName(track.title, 'track');
+            const videoFileName = isMp4Green
+              ? `${safeTitle} - 绿幕抠像歌词(相册版).${result.extension}`
+              : isMp4Black
+              ? `${safeTitle} - 黑底抠像歌词(相册版).${result.extension}`
+              : `${safeTitle} - 透明歌词叠加层.${result.extension}`;
+
+            let finalBlob = result.videoBlob;
+            let finalFileName = videoFileName;
+            let finalMimeType = result.mimeType;
+            let savedFolderName: string | undefined;
+            let manifestPaths: Array<{ path: string; sizeText: string }> = [
+              { path: videoFileName, sizeText: formatFileSize(result.videoBlob.size) },
+            ];
+
+            if (config.deliveryMode !== 'video-only') {
+              updateTask(
+                taskId,
+                {
+                  status: 'running',
+                  progress: 98,
+                  stageLabel: `正在后台打包「${folderName}/」歌曲文件夹…`,
+                  renderSpeedFps: null,
+                },
+                isPhotosMp4 ? `打包${overlayLabel}歌曲包` : '打包透明歌词叠加层歌曲包'
+              );
+
+              const audioRelPath = `音频/${folderName}.${audioExt}`;
+              let coverRelPath = '';
+              let coverBlobInfo: { blob: Blob; ext: string } | null = null;
+              if (track.coverDataUrl) {
+                coverBlobInfo = await dataUrlToBlobHelper(track.coverDataUrl);
+                if (coverBlobInfo) {
+                  coverRelPath = `专辑封面/${safeTitle}.${coverBlobInfo.ext}`;
+                }
+              }
+              const lyricsRelPath = track.lyricsRaw?.trim() ? `歌词/${safeTitle}.lrc` : '';
+
+              const htmlStr = buildStandalonePlayerHtml({
+                track,
+                audioRelPath: `./${audioRelPath}`,
+                mvRelPath: undefined,
+                mvMeta: null,
+                coverRelPath: coverRelPath ? `./${coverRelPath}` : undefined,
+                lyricsRelPath: lyricsRelPath ? `./${lyricsRelPath}` : undefined,
+                videoRelPath: `./${videoFileName}`,
+                fontPreset: (config.fontPreset as FontPresetId | undefined) || 'modern',
+                showBilingual: config.showBilingual,
+              });
+
+              const entries: ZipPackageEntry[] = [
+                { path: `${folderName}/${videoFileName}`, data: result.videoBlob },
+                { path: `${folderName}/音乐播放器 - ${safeTitle}.html`, data: htmlStr },
+                { path: `${folderName}/${audioRelPath}`, data: audioBlob },
+              ];
+              if (coverBlobInfo && coverRelPath) {
+                entries.push({ path: `${folderName}/${coverRelPath}`, data: coverBlobInfo.blob });
+              }
+              if (lyricsRelPath && track.lyricsRaw) {
+                entries.push({ path: `${folderName}/${lyricsRelPath}`, data: track.lyricsRaw });
+              }
+
+              manifestPaths = entries.map((e) => ({
+                path: e.path,
+                sizeText:
+                  typeof e.data === 'string'
+                    ? formatFileSize(new Blob([e.data]).size)
+                    : formatFileSize(
+                        e.data instanceof Uint8Array ? e.data.byteLength : e.data.size
+                      ),
+              }));
+
+              const pickedDir = mvExportDirHandlesRef.current.get(taskId);
+              if (config.deliveryMode === 'local-dir' && pickedDir) {
+                const saved = await saveEntriesToDirectoryHandle(
+                  pickedDir,
+                  folderName,
+                  entries
+                );
+                savedFolderName = saved.folderName;
+                mvExportDirHandlesRef.current.delete(taskId);
+              } else {
+                let lastZipUiPct = -1;
+                finalBlob = await buildZipBlob(entries, (p01) => {
+                  const pct = Math.round(p01 * 100);
+                  if (pct !== lastZipUiPct && pct % 10 === 0) {
+                    lastZipUiPct = pct;
+                    updateTask(taskId, {
+                      status: 'running',
+                      progress: 99,
+                      stageLabel: `正在流式校验并打包「${folderName}.zip」(${pct}%)…`,
+                    });
+                  }
+                });
+                finalFileName = `${folderName}.zip`;
+                finalMimeType = 'application/zip';
+              }
+            }
+
+            await saveMvExportResult({
+              taskId,
+              fileName: finalFileName,
+              mimeType: finalMimeType,
+              sizeBytes: finalBlob.size,
+              blob: finalBlob,
+              createdAt: Date.now(),
+            });
+
+            if (!savedFolderName) {
+              triggerBlobDownload(finalBlob, finalFileName);
+            }
+
+            await clearMvExportCheckpoint(taskId);
+
+            const resultMeta: MvExportResultMeta = {
+              fileName: finalFileName,
+              mimeType: finalMimeType,
+              sizeBytes: finalBlob.size,
+              durationSec: result.durationSec,
+              width: result.width,
+              height: result.height,
+              fps: result.fps,
+              deliveryMode: config.deliveryMode,
+              manifestPaths,
+              savedToLocalFolderName: savedFolderName,
+              createdAt: Date.now(),
+              hasAlpha: result.hasAlpha,
+              backgroundMode: result.backgroundMode,
+              gapCount: result.gapCount,
+              totalGapSec: result.totalGapSec,
+              alignmentVerification: result.alignmentVerification,
+            };
+
+            const gapTag =
+              result.gapCount > 0
+                ? ` · 含 ${result.gapCount} 处空白段 (${result.totalGapSec.toFixed(1)}s)`
+                : '';
+            const codecSummary = isMp4Green
+              ? 'H.264 绿幕 MP4（相册可播）'
+              : isMp4Black
+              ? 'H.264 黑底 MP4（相册可播）'
+              : 'VP9 透明通道';
+
+            finishTask(taskId, 'completed', {
+              stageLabel: savedFolderName
+                ? `${overlayLabel}导出完成并写入「${savedFolderName}」`
+                : `${overlayLabel}导出完成并已触发下载：${finalFileName}`,
+              resultSummary: `${result.width}×${result.height} · ${result.fps} fps · ${codecSummary} · ${formatTime(
+                result.durationSec
+              )} · ${formatFileSize(finalBlob.size)}${gapTag}`,
+              mvExportResult: resultMeta,
+              hasResumableCheckpoint: false,
+            });
+            showToast(
+              savedFolderName
+                ? `「${track.title}」${overlayLabel}已写入「${savedFolderName}」`
+                : `「${track.title}」${overlayLabel}导出完成，已自动开始下载`
+            );
+            return;
+          }
+
           updateTask(
             taskId,
             {
@@ -1684,6 +1987,7 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
                 ? `已暂停导出 · 已保留 ${latestPercent}% 断点进度`
                 : '已暂停导出',
               estimatedRemainingSec: null,
+              renderSpeedFps: null,
             });
             return;
           }
@@ -1727,7 +2031,11 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
               const roundedPct = Math.max(0, Math.min(99, Math.round(info.percent)));
               latestPercent = roundedPct;
               const nowP = performance.now();
-              if (roundedPct !== lastUiPct && (nowP - lastUiCommitPerf >= 320 || roundedPct >= 99)) {
+              if (
+                (roundedPct !== lastUiPct &&
+                  (nowP - lastUiCommitPerf >= 250 || roundedPct >= 99)) ||
+                (nowP - lastUiCommitPerf >= 650 && info.fps != null)
+              ) {
                 lastUiCommitPerf = nowP;
                 lastUiPct = roundedPct;
                 let etaSec: number | null = null;
@@ -1739,6 +2047,10 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
                     Math.round((elapsedWall * (98 - roundedPct)) / deltaPct)
                   );
                 }
+                const liveFps =
+                  info.fps != null && Number.isFinite(info.fps) && info.fps > 0
+                    ? Math.round(info.fps)
+                    : null;
                 updateTask(taskId, {
                   status: 'running',
                   progress: roundedPct,
@@ -1746,6 +2058,7 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
                   engineLabel: info.engineLabel,
                   hasResumableCheckpoint: hasCheckpointSaved,
                   estimatedRemainingSec: etaSec,
+                  renderSpeedFps: liveFps,
                 });
               }
             },
@@ -1778,6 +2091,7 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
                 status: 'running',
                 progress: 99,
                 stageLabel: result.alignmentVerification.summary,
+                renderSpeedFps: null,
               },
               `自动校验 MV 与音歌词对齐 · ${result.alignmentVerification.summary}`
             );
@@ -1961,6 +2275,7 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
           );
         } catch (err) {
           runnerHandle.mvController = undefined;
+          runnerHandle.transparentController = undefined;
           mvExportDirHandlesRef.current.delete(taskId);
           if (err instanceof StageRenderPausedError || runnerHandle.paused) {
             runnersRef.current.delete(taskId);
@@ -1970,6 +2285,7 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
                 status: 'paused',
                 hasResumableCheckpoint: hasCheckpointSaved,
                 estimatedRemainingSec: null,
+                renderSpeedFps: null,
                 stageLabel: hasCheckpointSaved
                   ? `已暂停导出 · 已保留 ${latestPercent}% 断点进度，点击「继续」可续传`
                   : '已暂停导出（可在任务中心继续）',
@@ -2016,39 +2332,68 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
         mvExportDirHandlesRef.current.set(taskId, directoryHandle);
       }
 
+      const isMp4Black = config.exportFormat === 'mp4-black';
+      const isMp4Green = config.exportFormat === 'mp4-green';
+      const isPhotosMp4 = isMp4Black || isMp4Green;
+      const isOverlayExport =
+        isPhotosMp4 || config.exportFormat === 'transparent-webm';
+      const overlayLabel = isMp4Green
+        ? '相册版 MP4（绿幕）'
+        : isMp4Black
+        ? '相册版 MP4（黑底）'
+        : '透明 WebM';
+
       let hydratedMv: TrackMvRecord | null = null;
-      if (config.includeMvInVideo) {
+      if (!isOverlayExport && config.includeMvInVideo) {
         hydratedMv = await resolveHydratedMvRecord(track.id, config.mvId, mvRecord || null);
         if (!hydratedMv || (!hydratedMv.videoBlob && !hydratedMv.externalUrl)) {
           throw new Error(
             '未能装载该曲目的完整 MV 视频资源，请重新关联 MV 文件后再导出。'
           );
         }
+      } else if (isOverlayExport && config.preserveTimelineGaps) {
+        hydratedMv = mvRecord || null;
       }
 
       const effectiveConfig: MvExportTaskConfig = {
         ...config,
-        mvId: hydratedMv ? hydratedMv.id : null,
+        includeMvInVideo: isOverlayExport ? false : Boolean(config.includeMvInVideo && hydratedMv),
+        mvId: hydratedMv ? hydratedMv.id : config.mvId || null,
       };
 
       const segmentTags: string[] = [];
-      if (effectiveConfig.includeMvInVideo && hydratedMv) {
+      if (isOverlayExport) {
+        if (effectiveConfig.preserveTimelineGaps) {
+          if (effectiveConfig.includeMvIntro) segmentTags.push('前奏空白');
+          if (effectiveConfig.includeMvMidBreaks) segmentTags.push('中段空白');
+          if (effectiveConfig.includeMvOutro) segmentTags.push('尾声空白');
+        }
+      } else if (effectiveConfig.includeMvInVideo && hydratedMv) {
         if (effectiveConfig.includeMvIntro) segmentTags.push('前瞻');
         if (effectiveConfig.includeMvMidBreaks) segmentTags.push('中段剧情');
         if (effectiveConfig.includeMvOutro) segmentTags.push('尾声');
       }
-      const segmentText =
-        effectiveConfig.includeMvInVideo && hydratedMv
-          ? segmentTags.length > 0
-            ? `含 MV（${segmentTags.join(' + ')}）`
-            : '含 MV（仅主歌同步画面）'
-          : '纯网页舞台视觉';
+      const segmentText = isOverlayExport
+        ? segmentTags.length > 0
+          ? `${overlayLabel}（${segmentTags.join(' + ')}）`
+          : `${overlayLabel}（纯专辑与歌词）`
+        : effectiveConfig.includeMvInVideo && hydratedMv
+        ? segmentTags.length > 0
+          ? `含 MV（${segmentTags.join(' + ')}）`
+          : '含 MV（仅主歌同步画面）'
+        : '纯网页舞台视觉';
 
       const task: AiTaskRecord = {
         id: taskId,
-        taskName: `导出合成 · ${track.title}`,
+        taskName: isOverlayExport
+          ? `${overlayLabel}导出 · ${track.title}`
+          : `导出合成 · ${track.title}`,
         category: 'mv_export',
-        providerName: 'WebCodecs 离线合成引擎',
+        providerName: isPhotosMp4
+          ? 'WebCodecs H.264/AAC 合成引擎'
+          : isOverlayExport
+          ? 'WebCodecs 透明 VP9 合成引擎'
+          : 'WebCodecs 离线合成引擎',
         modelName: `${effectiveConfig.quality.toUpperCase()} · ${effectiveConfig.fps} fps`,
         sourceTrackId: track.id,
         sourceTrackTitle: track.title,
@@ -2077,7 +2422,7 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
         stageLogs: [
           {
             timestamp: now,
-            stage: '创建后台 MV 导出任务',
+            stage: isOverlayExport ? `创建${overlayLabel}导出任务` : '创建后台 MV 导出任务',
             detail: `${effectiveConfig.quality.toUpperCase()} · ${effectiveConfig.fps} fps · ${segmentText}`,
           },
         ],
@@ -2152,6 +2497,10 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       if (runner?.kind === 'mv-export') {
+        if (runner.transparentController) {
+          showToast('当前歌词叠加层导出速度较快，暂不支持断点暂停，如需中止请点击取消');
+          return;
+        }
         runner.paused = true;
         if (runner.mvController) {
           runner.mvController.pause();
@@ -2214,7 +2563,11 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
 
       if (task.category === 'mv_export' && task.mvExportConfig) {
         const activeRunner = runnersRef.current.get(taskId);
-        if (activeRunner && activeRunner.mvController && !activeRunner.paused) {
+        if (
+          activeRunner &&
+          (activeRunner.mvController || activeRunner.transparentController) &&
+          !activeRunner.paused
+        ) {
           return;
         }
         const targetTrackId = task.sourceTrackId || task.mvExportConfig.trackId;
@@ -2223,6 +2576,33 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
           (await getTrackById(targetTrackId));
         if (!targetTrack) {
           showToast('曲库中已找不到该任务对应的原始歌曲，无法继续导出');
+          return;
+        }
+
+        if (
+          task.mvExportConfig.exportFormat === 'transparent-webm' ||
+          task.mvExportConfig.exportFormat === 'mp4-black' ||
+          task.mvExportConfig.exportFormat === 'mp4-green'
+        ) {
+          const fmtLabel =
+            task.mvExportConfig.exportFormat === 'mp4-green'
+              ? '相册版 MP4（绿幕）'
+              : task.mvExportConfig.exportFormat === 'mp4-black'
+              ? '相册版 MP4（黑底）'
+              : '透明 WebM 叠加层';
+          updateTask(
+            taskId,
+            {
+              status: 'queued',
+              progress: 0,
+              errorMessage: undefined,
+              hasResumableCheckpoint: false,
+              estimatedRemainingSec: null,
+              stageLabel: `正在重新导出${fmtLabel}…`,
+            },
+            `重新启动${fmtLabel}导出`
+          );
+          launchMvExportExecution(taskId, targetTrack, null, task.mvExportConfig, false);
           return;
         }
 
@@ -2330,6 +2710,9 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
         if (runner.mvController) {
           runner.mvController.cancel();
         }
+        if (runner.transparentController) {
+          runner.transparentController.cancel();
+        }
         runner.abortController?.abort();
         runnersRef.current.delete(taskId);
       }
@@ -2368,6 +2751,46 @@ export const TaskCenterProvider: React.FC<{ children: React.ReactNode }> = ({
           return;
         }
         await clearMvExportCheckpoint(taskId);
+        if (
+          task.mvExportConfig.exportFormat === 'transparent-webm' ||
+          task.mvExportConfig.exportFormat === 'mp4-black' ||
+          task.mvExportConfig.exportFormat === 'mp4-green'
+        ) {
+          const fmtLabel =
+            task.mvExportConfig.exportFormat === 'mp4-green'
+              ? '相册版 MP4（绿幕）'
+              : task.mvExportConfig.exportFormat === 'mp4-black'
+              ? '相册版 MP4（黑底）'
+              : '透明 WebM 叠加层';
+          let gapMeta: TrackMvRecord | null = null;
+          if (task.mvExportConfig.preserveTimelineGaps) {
+            const mvs = await getTrackMvs(targetTrack.id);
+            gapMeta =
+              (task.mvExportConfig.mvId
+                ? mvs.find((m) => m.id === task.mvExportConfig!.mvId)
+                : null) ||
+              mvs.find((m) => m.isActive && m.timeline) ||
+              mvs.find((m) => m.timeline) ||
+              null;
+          }
+          updateTask(
+            taskId,
+            {
+              status: 'queued',
+              progress: 0,
+              startedAt: Date.now(),
+              finishedAt: undefined,
+              errorMessage: undefined,
+              mvExportResult: undefined,
+              hasResumableCheckpoint: false,
+              estimatedRemainingSec: null,
+              stageLabel: `正在从头重新导出${fmtLabel}…`,
+            },
+            `用户发起重新导出${fmtLabel}`
+          );
+          launchMvExportExecution(taskId, targetTrack, gapMeta, task.mvExportConfig, false);
+          return;
+        }
         const hydratedMv = await resolveHydratedMvRecord(
           targetTrack.id,
           task.mvExportConfig.mvId

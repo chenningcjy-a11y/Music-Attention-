@@ -34,7 +34,7 @@ import {
 import { useConfirmDialog } from '../../context/ConfirmDialogContext';
 import { useMusic } from '../../context/MusicContext';
 import { useTaskCenter } from '../../context/TaskCenterContext';
-import { getTrackStems } from '../../services/storage';
+import { getMvExportResult, getTrackStems } from '../../services/storage';
 import {
   AudioAnalysisResultCard,
   extractAudioAnalysisFromTask,
@@ -112,6 +112,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
     resumeTask,
     cancelTask,
     retryTask,
+    enqueueMvExportTask,
     downloadMvExportResult,
     deleteTaskRecord,
     deleteTaskStemResult,
@@ -152,6 +153,93 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
       active = false;
     };
   }, [task.category, task.sourceTrackId, task.status, task.stemMeta]);
+
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+  const [videoPreviewError, setVideoPreviewError] = useState(false);
+  const [exportingMp4Mode, setExportingMp4Mode] = useState<'black' | 'green' | null>(null);
+
+  const isCompletedVideoCached = Boolean(
+    task.category === 'mv_export' &&
+      task.status === 'completed' &&
+      task.mvExportResult &&
+      !task.mvExportResult.cacheDeletedAt &&
+      (task.mvExportResult.mimeType.includes('webm') ||
+        task.mvExportResult.mimeType.includes('mp4') ||
+        task.mvExportResult.fileName.toLowerCase().endsWith('.webm') ||
+        task.mvExportResult.fileName.toLowerCase().endsWith('.mp4'))
+  );
+  const isWebmResult = Boolean(
+    task.mvExportResult &&
+      (task.mvExportResult.mimeType.includes('webm') ||
+        task.mvExportResult.fileName.toLowerCase().endsWith('.webm'))
+  );
+  const isMp4BlackConfig = task.mvExportConfig?.exportFormat === 'mp4-black';
+  const isMp4GreenConfig = task.mvExportConfig?.exportFormat === 'mp4-green';
+  const isPhotosMp4Result = Boolean(
+    isMp4BlackConfig ||
+      isMp4GreenConfig ||
+      task.mvExportResult?.backgroundMode === 'black' ||
+      task.mvExportResult?.backgroundMode === 'green'
+  );
+  const isTransparentWebmResult = Boolean(
+    !isPhotosMp4Result &&
+      (task.mvExportConfig?.exportFormat === 'transparent-webm' ||
+        task.mvExportResult?.hasAlpha ||
+        isWebmResult)
+  );
+
+  useEffect(() => {
+    setVideoPreviewError(false);
+    if (!isCompletedVideoCached) {
+      setVideoPreviewUrl(null);
+      return;
+    }
+    let active = true;
+    let createdUrl: string | null = null;
+    getMvExportResult(task.id).then((rec) => {
+      if (!active || !rec?.blob) return;
+      createdUrl = URL.createObjectURL(rec.blob);
+      setVideoPreviewUrl(createdUrl);
+    });
+    return () => {
+      active = false;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [isCompletedVideoCached, task.id]);
+
+  const handleExportPhotosMp4FromWebm = async (mode: 'black' | 'green') => {
+    if (!task.mvExportConfig || exportingMp4Mode) return;
+    const trackId = task.sourceTrackId || task.mvExportConfig.trackId;
+    const targetTrack = tracks.find((t) => t.id === trackId);
+    if (!targetTrack) {
+      showToast('曲库中未找到原曲，无法重新生成相册版 MP4');
+      return;
+    }
+    setExportingMp4Mode(mode);
+    try {
+      await enqueueMvExportTask({
+        track: targetTrack,
+        mvRecord: null,
+        config: {
+          ...task.mvExportConfig,
+          exportFormat: mode === 'green' ? 'mp4-green' : 'mp4-black',
+          deliveryMode: 'video-only',
+          includeMvInVideo: false,
+        },
+      });
+      showToast(
+        mode === 'green'
+          ? `已开始导出「${targetTrack.title}」相册版 MP4（绿幕）`
+          : `已开始导出「${targetTrack.title}」相册版 MP4（黑底）`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '创建相册版 MP4 导出失败');
+    } finally {
+      setExportingMp4Mode(null);
+    }
+  };
 
   // Register with global playback arbiter so main player or any other preview stops this immediately
   useEffect(() => {
@@ -441,6 +529,13 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
             </span>
 
             <div className="flex items-center gap-3 shrink-0 font-mono-tabular text-white/80">
+              {task.renderSpeedFps != null &&
+                task.renderSpeedFps > 0 &&
+                task.status === 'running' && (
+                  <span className="text-sky-200/90">
+                    {task.renderSpeedFps} 帧/秒
+                  </span>
+                )}
               {task.estimatedRemainingSec != null &&
                 task.estimatedRemainingSec > 0 &&
                 task.status === 'running' && (
@@ -679,10 +774,22 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
               <Film className="w-5 h-5 text-rose-300 shrink-0" />
               <div>
                 <h3 className="text-base font-semibold text-white">
-                  MV 导出参数与断点/成品管理
+                  {isPhotosMp4Result
+                    ? isMp4GreenConfig || task.mvExportResult?.backgroundMode === 'green'
+                      ? '相册版 MP4 成品（绿幕抠像）'
+                      : '相册版 MP4 成品（黑底抠像）'
+                    : isTransparentWebmResult
+                    ? '透明 WebM 叠加层成品'
+                    : 'MV 导出参数与断点/成品管理'}
                 </h3>
                 <p className="text-xs text-white/55 mt-0.5">
-                  配置前瞻、中期、后期片段与分辨率参数；编码关键帧每 6 秒自动落盘持久化
+                  {isPhotosMp4Result
+                    ? isMp4GreenConfig || task.mvExportResult?.backgroundMode === 'green'
+                      ? 'H.264 + AAC，支持手机/电脑相册直接观看；剪映等软件选「色度抠图」去绿底'
+                      : 'H.264 + AAC，支持手机/电脑相册直接观看；剪映等软件选「滤色」去黑底'
+                    : isTransparentWebmResult
+                    ? 'VP9 透明通道 + 48kHz 歌曲音频（无黑底/无白底），供网页预览或电脑剪辑软件使用'
+                    : '配置前瞻、中期、后期片段与分辨率参数；编码关键帧每 6 秒自动落盘持久化'}
                 </p>
               </div>
             </div>
@@ -767,11 +874,25 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
                 </span>
               </div>
               <div className="rounded-2xl bg-black/25 border border-white/8 p-3.5 space-y-1">
-                <span className="text-white/45 block">MV 剧情分段设置</span>
+                <span className="text-white/45 block">
+                  {isTransparentWebmResult || isPhotosMp4Result
+                    ? '背景与空白段'
+                    : 'MV 剧情分段设置'}
+                </span>
                 <span className="text-white font-medium flex items-center gap-1.5">
                   <Layers className="w-3.5 h-3.5 text-sky-300 shrink-0" />
                   <span className="truncate">
-                    {!task.mvExportConfig.includeMvInVideo
+                    {isPhotosMp4Result
+                      ? `${
+                          isMp4GreenConfig || task.mvExportResult?.backgroundMode === 'green'
+                            ? '绿幕 MP4'
+                            : '黑底 MP4'
+                        }${task.mvExportConfig.preserveTimelineGaps ? ' · 保留空白段' : ' · 纯专辑歌词'}`
+                      : isTransparentWebmResult
+                      ? task.mvExportConfig.preserveTimelineGaps
+                        ? '透明背景 · 保留空白段'
+                        : '透明背景 · 纯专辑歌词'
+                      : !task.mvExportConfig.includeMvInVideo
                       ? '纯网页封面舞台'
                       : `前瞻:${task.mvExportConfig.includeMvIntro ? '含' : '跳'} · 中期:${
                           task.mvExportConfig.includeMvMidBreaks ? '含' : '跳'
@@ -815,6 +936,80 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
                     : formatFileSize(task.mvExportResult.sizeBytes)}
                 </span>
               </div>
+
+              {videoPreviewUrl && (
+                <div className="space-y-2.5">
+                  <div
+                    className={`relative aspect-video w-full max-w-2xl rounded-2xl overflow-hidden border border-white/12 ${
+                      isTransparentWebmResult
+                        ? 'bg-[#23262b] bg-[linear-gradient(45deg,#2e3239_25%,transparent_25%),linear-gradient(-45deg,#2e3239_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#2e3239_75%),linear-gradient(-45deg,transparent_75%,#2e3239_75%)] bg-[length:20px_20px] bg-[position:0_0,0_10px,10px_-10px,-10px_0]'
+                        : isMp4GreenConfig || task.mvExportResult?.backgroundMode === 'green'
+                        ? 'bg-[#00FF00]'
+                        : 'bg-black'
+                    }`}
+                  >
+                    {videoPreviewError ? (
+                      <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-black/70 text-xs text-white/75 space-y-1.5">
+                        <AlertTriangle className="w-5 h-5 text-amber-300" />
+                        <p className="font-medium text-white">当前浏览器不支持直接解码预览此 .webm 透明视频</p>
+                        <p className="text-white/55">
+                          可改用下方按钮导出「相册版 MP4（黑底/绿幕）」，网页与手机/电脑相册均可直接播放。
+                        </p>
+                      </div>
+                    ) : (
+                      <video
+                        src={videoPreviewUrl}
+                        controls
+                        playsInline
+                        onError={() => setVideoPreviewError(true)}
+                        className="w-full h-full block object-contain"
+                      />
+                    )}
+                  </div>
+
+                  <p className="text-[11px] text-white/48">
+                    {isTransparentWebmResult
+                      ? '透明通道预览（棋盘格为完全透明，无黑底/无白底）'
+                      : isMp4GreenConfig || task.mvExportResult?.backgroundMode === 'green'
+                      ? '相册版 MP4 预览（绿幕底，手机/电脑相册可直接播放，剪辑时选「色度抠图」去绿底）'
+                      : isPhotosMp4Result
+                      ? '相册版 MP4 预览（黑底，手机/电脑相册可直接播放，剪辑时选「滤色」去黑底）'
+                      : '导出视频预览'}
+                    {typeof task.mvExportResult.gapCount === 'number' &&
+                    task.mvExportResult.gapCount > 0
+                      ? ` · 含 ${task.mvExportResult.gapCount} 处空白段 (${(
+                          task.mvExportResult.totalGapSec || 0
+                        ).toFixed(1)}s)`
+                      : ''}
+                  </p>
+
+                  {isTransparentWebmResult && (
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-400/22 text-xs text-amber-100">
+                      <span className="leading-relaxed">
+                        手机 / 系统相册不支持直接播放 .webm 透明文件；如需存相册观看，请另存一份 MP4：
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={exportingMp4Mode !== null || !sourceTrackStillInLibrary}
+                          onClick={() => void handleExportPhotosMp4FromWebm('black')}
+                          className="px-3 py-1.5 rounded-xl bg-white/14 hover:bg-white/22 border border-white/20 text-[11.5px] font-medium text-white cursor-pointer disabled:opacity-45"
+                        >
+                          {exportingMp4Mode === 'black' ? '正在提交…' : '导出相册版 MP4（黑底）'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={exportingMp4Mode !== null || !sourceTrackStillInLibrary}
+                          onClick={() => void handleExportPhotosMp4FromWebm('green')}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-[11.5px] font-medium text-emerald-100 cursor-pointer disabled:opacity-45"
+                        >
+                          {exportingMp4Mode === 'green' ? '正在提交…' : '导出相册版 MP4（绿幕）'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {task.mvExportResult.alignmentVerification && (() => {
                 const v = task.mvExportResult!.alignmentVerification!;
